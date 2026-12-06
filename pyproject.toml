@@ -1,0 +1,90 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "compresor-documental-pro"
+version = "0.1.0"
+description = "Compresor documental universal empresarial en Python con validación estricta de integridad y trazabilidad."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "pydantic>=2.9.0,<3.0.0",
+    "pydantic-settings>=2.6.0,<3.0.0",
+    "sqlalchemy>=2.0.35,<3.0.0",
+    "alembic>=1.14.0,<2.0.0",
+    "structlog>=24.4.0,<26.0.0",
+    "psutil>=6.0.0,<8.0.0",
+    "defusedxml>=0.7.1,<1.0.0",
+]
+
+[project.optional-dependencies]
+compression = [
+    "pikepdf>=9.4.0",
+    "pypdf>=5.1.0",
+    "Pillow>=11.0.0",
+    "pyoxipng>=9.1.0",
+    "zstandard>=0.23.0",
+    "python-docx>=1.1.2",
+    "openpyxl>=3.1.5",
+    "python-pptx>=1.0.2",
+]
+api = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "python-multipart>=0.0.17",
+]
+advanced = [
+    "ezdxf>=1.3.0",
+    "trimesh>=4.5.0",
+]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "pytest-cov>=6.0.0",
+    "httpx>=0.27.0",
+    "ruff>=0.8.0",
+    "mypy>=1.13.0",
+    "pip-audit>=2.7.3",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-ra --strict-markers"
+markers = [
+    "unit: pruebas unitarias rápidas y aisladas",
+    "integration: pruebas de integración entre módulos",
+    "security: pruebas de seguridad (ZIP bombs, path traversal, XXE, etc.)",
+    "performance: pruebas de rendimiento y límites de recursos",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["."]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "S", "SIM", "RUF"]
+ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S108"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+plugins = ["pydantic.mypy"]
+exclude = ["migrations/"]
+
+[[tool.mypy.overrides]]
+module = ["defusedxml.*", "openpyxl.*", "psutil.*"]
+ignore_missing_imports = true

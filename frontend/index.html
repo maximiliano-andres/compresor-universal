@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Compresor Documental Universal Pro</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-badge">CD</div>
+        <div>
+          <h1>Compresor Pro</h1>
+          <p>Optimización Documental</p>
+        </div>
+      </div>
+      <nav class="nav">
+        <button class="nav-btn active" data-view="dashboard">Dashboard</button>
+        <button class="nav-btn" data-view="upload">Carga y Estimación</button>
+        <button class="nav-btn" data-view="results">Resultados</button>
+        <button class="nav-btn" data-view="audit">Auditoría</button>
+      </nav>
+      <div class="telemetry-box">
+        <h3>Recursos del Equipo</h3>
+        <div class="metric-row"><span>CPU</span><strong id="tel-cpu">--%</strong></div>
+        <div class="metric-row"><span>RAM Sistema</span><strong id="tel-ram">--%</strong></div>
+        <div class="metric-row"><span>RAM Proceso</span><strong id="tel-rss">-- MB</strong></div>
+      </div>
+    </aside>
+
+    <main class="content">
+      <!-- DASHBOARD -->
+      <section id="view-dashboard" class="view active">
+        <header class="view-header">
+          <div>
+            <h2>Dashboard Empresarial</h2>
+            <p>Métricas acumuladas reales e integridad documental garantizada.</p>
+          </div>
+          <button class="btn secondary" id="btn-refresh-dashboard">Actualizar</button>
+        </header>
+
+        <div class="kpi-grid">
+          <div class="kpi-card"><span>Documentos Registrados</span><strong id="kpi-docs">0</strong></div>
+          <div class="kpi-card"><span>Operaciones Exitosas</span><strong id="kpi-ok" class="text-ok">0</strong></div>
+          <div class="kpi-card"><span>Operaciones Fallidas</span><strong id="kpi-fail" class="text-err">0</strong></div>
+          <div class="kpi-card"><span>Reducción Promedio</span><strong id="kpi-pct">0%</strong></div>
+          <div class="kpi-card"><span>Volumen Original</span><strong id="kpi-orig-gb">0 GB</strong></div>
+          <div class="kpi-card"><span>Volumen Final</span><strong id="kpi-final-gb">0 GB</strong></div>
+          <div class="kpi-card accent"><span>Espacio Total Ahorrado</span><strong id="kpi-saved">0 MB</strong></div>
+        </div>
+
+        <div class="panel">
+          <h3>Actividad Reciente</h3>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Fecha UTC</th>
+                <th>Usuario</th>
+                <th>Acción</th>
+                <th>Formato</th>
+                <th>Técnica</th>
+                <th>Estado</th>
+              </tr>
+            </thead>
+            <tbody id="recent-activity-body">
+              <tr><td colspan="6" class="muted">Sin actividad registrada aún.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- CARGA Y ESTIMACIÓN -->
+      <section id="view-upload" class="view">
+        <header class="view-header">
+          <div>
+            <h2>Carga, Detección y Estimación</h2>
+            <p>Los archivos originales nunca se modifican. Política Lossless activa por defecto.</p>
+          </div>
+        </header>
+
+        <div id="dropzone" class="dropzone">
+          <p class="drop-title">Arrastra y suelta documentos o carpetas aquí</p>
+          <p class="muted">Procesamiento 100% local · Detección por Magic Bytes</p>
+          <div class="drop-actions">
+            <label class="btn primary">
+              Seleccionar Archivos
+              <input type="file" id="file-input" multiple hidden />
+            </label>
+            <label class="btn secondary">
+              Seleccionar Carpeta
+              <input type="file" id="folder-input" webkitdirectory multiple hidden />
+            </label>
+          </div>
+          <div id="upload-status" class="status-line"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h3>Tabla de Estimación Real</h3>
+            <div class="toolbar">
+              <label class="checkbox-label">
+                <input type="checkbox" id="chk-preserve-meta" checked />
+                Preservar metadatos
+              </label>
+              <button class="btn secondary" id="btn-simulate-selected">Simular (Modo 2)</button>
+              <button class="btn primary" id="btn-process-selected">Procesar Seleccionados</button>
+            </div>
+          </div>
+
+          <div id="progress-box" class="progress-box hidden">
+            <div class="progress-header">
+              <span id="progress-label">Procesando...</span>
+              <span id="progress-time">0.0s</span>
+            </div>
+            <div class="progress-bar"><div id="progress-fill" class="progress-fill"></div></div>
+          </div>
+
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th><input type="checkbox" id="chk-select-all" /></th>
+                <th>Archivo</th>
+                <th>Formato Real</th>
+                <th>Tamaño Original</th>
+                <th>Tamaño Estimado</th>
+                <th>Ahorro</th>
+                <th>Técnica</th>
+                <th>Riesgo / Confianza</th>
+              </tr>
+            </thead>
+            <tbody id="estimation-body">
+              <tr><td colspan="8" class="muted">Carga archivos para analizar su estructura real.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- RESULTADOS -->
+      <section id="view-results" class="view">
+        <header class="view-header">
+          <div>
+            <h2>Resultados Validados</h2>
+            <p>Únicamente los archivos que superan la validación estructural y semántica están disponibles para descarga.</p>
+          </div>
+          <button class="btn secondary" id="btn-refresh-results">Actualizar</button>
+        </header>
+
+        <div class="panel">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Archivo</th>
+                <th>Formato</th>
+                <th>Original</th>
+                <th>Final</th>
+                <th>Ahorro</th>
+                <th>Integridad</th>
+                <th>SHA-256 Salida</th>
+                <th>Acción</th>
+              </tr>
+            </thead>
+            <tbody id="results-body">
+              <tr><td colspan="8" class="muted">Aún no hay archivos procesados.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- AUDITORÍA -->
+      <section id="view-audit" class="view">
+        <header class="view-header">
+          <div>
+            <h2>Registro de Auditoría</h2>
+            <p>Historial inmutable de operaciones, validaciones y hashes.</p>
+          </div>
+          <div class="toolbar">
+            <a class="btn secondary" href="/api/audit/export?format=csv" download>Exportar CSV</a>
+            <a class="btn secondary" href="/api/audit/export?format=json" download>Exportar JSON</a>
+          </div>
+        </header>
+
+        <div class="panel">
+          <div class="filters">
+            <input type="text" id="filter-actor" placeholder="Usuario (ej. local_user)" />
+            <input type="text" id="filter-format" placeholder="Formato (ej. pdf, docx)" />
+            <input type="text" id="filter-outcome" placeholder="Estado (ej. published, blocked)" />
+            <button class="btn primary" id="btn-filter-audit">Filtrar</button>
+          </div>
+
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Fecha UTC</th>
+                <th>Usuario</th>
+                <th>Acción</th>
+                <th>Formato</th>
+                <th>Técnica</th>
+                <th>Estado</th>
+                <th>Hash Original</th>
+              </tr>
+            </thead>
+            <tbody id="audit-body">
+              <tr><td colspan="7" class="muted">Sin registros de auditoría.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>

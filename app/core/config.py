@@ -1,0 +1,117 @@
+"""Configuración tipada y centralizada del sistema."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _default_max_workers() -> int:
+    cpu_count = os.cpu_count() or 2
+    return max(1, min(cpu_count - 1, 4))
+
+
+class Settings(BaseSettings):
+    """Configuración global validada mediante Pydantic Settings.
+
+    Soporta sobreescritura por variables de entorno con prefijo ``COMPRESOR_``.
+    """
+
+    model_config = SettingsConfigDict(
+        env_prefix="COMPRESOR_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_name: str = "Compresor Documental Universal Pro"
+    environment: str = Field(default="development", pattern="^(development|testing|production)$")
+    log_level: str = Field(default="INFO")
+    log_json: bool = Field(default=False)
+
+    # Directorios de almacenamiento separados estrictamente
+    data_dir: Path = Field(default_factory=lambda: Path("data"))
+    originals_dir: Path | None = None
+    staging_dir: Path | None = None
+    processed_dir: Path | None = None
+    db_dir: Path | None = None
+    reports_dir: Path | None = None
+
+    # Base de datos (SQLite local por defecto; compatible con PostgreSQL)
+    database_url: str | None = None
+    db_echo: bool = False
+
+    # Límites de seguridad y recursos
+    max_file_size_mb: int = Field(default=2048, ge=1)
+    max_archive_depth: int = Field(default=5, ge=1, le=20)
+    max_compression_ratio: float = Field(default=100.0, ge=2.0)
+    max_uncompressed_archive_mb: int = Field(default=4096, ge=1)
+    max_archive_entries: int = Field(default=50_000, ge=1)
+    streaming_chunk_bytes: int = Field(default=262_144, ge=4096)
+
+    # Límites de CPU, RAM y ejecución
+    max_workers: int = Field(default_factory=_default_max_workers, ge=1, le=64)
+    max_ram_per_worker_mb: int = Field(default=512, ge=64)
+    job_timeout_seconds: int = Field(default=300, ge=5)
+
+    # Políticas de compresión por defecto
+    allow_lossy_by_default: bool = Field(default=False)
+    preserve_metadata_by_default: bool = Field(default=True)
+    delete_originals_automatically: bool = Field(default=False)
+
+    @field_validator("delete_originals_automatically")
+    @classmethod
+    def _never_auto_delete_originals(cls, value: bool) -> bool:
+        if value:
+            raise ValueError(
+                "Por política obligatoria de integridad documental, "
+                "delete_originals_automatically no puede activarse."
+            )
+        return value
+
+    @field_validator("log_level")
+    @classmethod
+    def _normalize_log_level(cls, value: str) -> str:
+        normalized = value.upper()
+        valid = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
+        if normalized not in valid:
+            raise ValueError(f"log_level inválido: {value}. Valores permitidos: {sorted(valid)}")
+        return normalized
+
+    @property
+    def resolved_originals_dir(self) -> Path:
+        return (self.originals_dir or (self.data_dir / "originals")).resolve()
+
+    @property
+    def resolved_staging_dir(self) -> Path:
+        return (self.staging_dir or (self.data_dir / "staging_temp")).resolve()
+
+    @property
+    def resolved_processed_dir(self) -> Path:
+        return (self.processed_dir or (self.data_dir / "processed")).resolve()
+
+    @property
+    def resolved_db_dir(self) -> Path:
+        return (self.db_dir or (self.data_dir / "db")).resolve()
+
+    @property
+    def resolved_reports_dir(self) -> Path:
+        return (self.reports_dir or (self.data_dir / "reports")).resolve()
+
+    @property
+    def resolved_database_url(self) -> str:
+        if self.database_url:
+            return self.database_url
+        db_file = self.resolved_db_dir / "compressor.db"
+        return f"sqlite:///{db_file.as_posix()}"
+
+    @property
+    def max_file_size_bytes(self) -> int:
+        return self.max_file_size_mb * 1024 * 1024
+
+    @property
+    def max_uncompressed_archive_bytes(self) -> int:
+        return self.max_uncompressed_archive_mb * 1024 * 1024

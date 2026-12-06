@@ -1,0 +1,497 @@
+"""Servicio de aplicación que coordina pipeline, persistencia, métricas y auditoría."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from sqlalchemy import select
+
+from app.audit.engine import AuditEngine
+from app.core.config import Settings
+from app.core.enums import AuditAction, BatchStatus, JobStatus
+from app.core.models import CompressionEstimate, FileAnalysis
+from app.integrity.pipeline import DocumentPipeline
+from app.metrics.engine import MetricsEngine
+from app.queue.manager import ProcessingQueue
+from app.storage.database import DatabaseManager
+from app.storage.manager import StorageManager
+from app.storage.orm import (
+    AnalysisORM,
+    BatchORM,
+    DocumentORM,
+    EstimateORM,
+    JobORM,
+    ProcessingResultORM,
+)
+
+
+class CompressorService:
+    """Fachada transaccional usada por la API REST y futuros workers."""
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self.storage = StorageManager(settings)
+        self.storage.ensure_directories()
+        self.storage.cleanup_orphaned_staging()
+
+        self.db = DatabaseManager(settings)
+        self.db.create_all()
+
+        self.pipeline = DocumentPipeline(settings, storage=self.storage)
+        self.metrics = MetricsEngine(self.db)
+        self.audit = AuditEngine(self.db)
+        self.queue = ProcessingQueue(
+            settings,
+            self.db,
+            self.storage,
+            metrics=self.metrics,
+            audit=self.audit,
+        )
+        self.queue.recover_interrupted_jobs()
+
+    def register_file(self, file_path: Path, *, actor: str = "local_user") -> dict[str, Any]:
+        """Detecta, analiza y calcula estimación rápida (Modo 1) registrando en DB y auditoría."""
+        detected = self.pipeline.detector.detect(file_path)
+        analysis = self.pipeline.analyzer.analyze(detected.path, detected)
+        fast_estimate = self.pipeline.estimator.estimate_fast(analysis)
+
+        with self.db.session_scope() as session:
+            doc_orm = DocumentORM(
+                original_path=str(detected.path),
+                filename=detected.path.name,
+                original_size=detected.file_size,
+                sha256_original=analysis.sha256_original,
+                declared_ext=detected.declared_extension,
+                detected_format=detected.detected_format,
+                mime_type=detected.mime_type,
+                support_status=str(analysis.support_status),
+                is_encrypted=detected.is_encrypted,
+                is_corrupted=detected.is_corrupted,
+            )
+            session.add(doc_orm)
+            session.flush()
+
+            analysis_orm = AnalysisORM(
+                document_id=doc_orm.id,
+                entropy_score=analysis.entropy_score,
+                lossless_supported=analysis.lossless_supported,
+                risk_level=str(analysis.risk_level),
+                structure_json=analysis.structure_summary,
+                blockers_json=list(analysis.blockers),
+            )
+            estimate_orm = EstimateORM(
+                document_id=doc_orm.id,
+                mode=str(fast_estimate.mode),
+                estimated_size=fast_estimate.estimated_size,
+                saved_bytes=fast_estimate.estimated_saved_bytes,
+                reduction_pct=fast_estimate.estimated_reduction_pct,
+                estimated_duration_sec=fast_estimate.estimated_duration_sec,
+                technique=fast_estimate.recommended_technique,
+                risk_level=str(fast_estimate.risk_level),
+                confidence=str(fast_estimate.confidence),
+            )
+            session.add_all([analysis_orm, estimate_orm])
+            doc_id = doc_orm.id
+
+        self.audit.log(
+            action=AuditAction.ANALYZE,
+            outcome="blocked" if analysis.blockers else "ready",
+            actor=actor,
+            document_id=doc_id,
+            file_path=str(detected.path),
+            detected_format=detected.detected_format,
+            technique=fast_estimate.recommended_technique,
+            hash_before=analysis.sha256_original,
+            warnings=analysis.warnings,
+            errors=analysis.blockers,
+        )
+
+        return self._serialize_document(doc_id, analysis, fast_estimate)
+
+    def simulate_document(self, document_id: str, *, actor: str = "local_user") -> dict[str, Any]:
+        """Ejecuta Modo 2 (Simulación real en staging temporal) para un documento registrado."""
+        doc_path = self._get_document_path(document_id)
+        detected = self.pipeline.detector.detect(doc_path)
+        analysis = self.pipeline.analyzer.analyze(detected.path, detected)
+        sim_estimate = self.pipeline.estimator.estimate_simulation(
+            analysis, simulator_fn=self.pipeline.compressor.make_simulator_callback
+        )
+
+        with self.db.session_scope() as session:
+            session.add(
+                EstimateORM(
+                    document_id=document_id,
+                    mode=str(sim_estimate.mode),
+                    estimated_size=sim_estimate.estimated_size,
+                    saved_bytes=sim_estimate.estimated_saved_bytes,
+                    reduction_pct=sim_estimate.estimated_reduction_pct,
+                    estimated_duration_sec=sim_estimate.estimated_duration_sec,
+                    technique=sim_estimate.recommended_technique,
+                    risk_level=str(sim_estimate.risk_level),
+                    confidence=str(sim_estimate.confidence),
+                )
+            )
+
+        self.audit.log(
+            action=AuditAction.ESTIMATE,
+            outcome="simulated",
+            actor=actor,
+            document_id=document_id,
+            file_path=str(doc_path),
+            detected_format=detected.detected_format,
+            technique=sim_estimate.recommended_technique,
+            hash_before=analysis.sha256_original,
+            metadata={"mode": "simulation", "confidence": str(sim_estimate.confidence)},
+        )
+
+        return self._serialize_document(document_id, analysis, sim_estimate)
+
+    def process_documents(
+        self,
+        document_ids: list[str],
+        *,
+        actor: str = "local_user",
+        allow_lossy: bool = False,
+        preserve_metadata: bool = True,
+    ) -> dict[str, Any]:
+        """Ejecuta compresión + validación + publicación atómica sobre los documentos elegidos."""
+        with self.db.session_scope() as session:
+            batch = BatchORM(
+                name=f"Lote {datetime.now(UTC).strftime('%Y-%m-%d %H:%M:%S')}",
+                created_by=actor,
+                status=str(BatchStatus.RUNNING),
+                total_files=len(document_ids),
+            )
+            session.add(batch)
+            session.flush()
+            batch_id = batch.id
+
+        items: list[dict[str, Any]] = []
+        completed_count = 0
+        failed_count = 0
+
+        for doc_id in document_ids:
+            doc_path = self._get_document_path(doc_id)
+            started_at = datetime.now(UTC)
+
+            with self.db.session_scope() as session:
+                job = JobORM(
+                    batch_id=batch_id,
+                    document_id=doc_id,
+                    idempotency_key=f"{batch_id}:{doc_id}:{uuid4().hex[:8]}",
+                    status=str(JobStatus.RUNNING),
+                    allow_lossy=allow_lossy,
+                    started_at=started_at,
+                )
+                session.add(job)
+                session.flush()
+                job_id = job.id
+
+            outcome = self.pipeline.process_file(
+                doc_path,
+                job_id=job_id,
+                allow_lossy=allow_lossy,
+                preserve_metadata=preserve_metadata,
+            )
+
+            finished_at = datetime.now(UTC)
+            orig_size = outcome.detected.file_size
+            final_size = (
+                outcome.published_path.stat().st_size
+                if outcome.published_path is not None and outcome.published_path.is_file()
+                else orig_size
+            )
+            saved_bytes = max(0, orig_size - final_size)
+            reduction_pct = (
+                round((saved_bytes / orig_size) * 100.0, 2)
+                if orig_size > 0 and saved_bytes
+                else 0.0
+            )
+            duration_ms = (
+                outcome.compression.duration_ms
+                if outcome.compression is not None
+                else round((finished_at - started_at).total_seconds() * 1000.0, 2)
+            )
+            algorithm = (
+                outcome.compression.algorithm if outcome.compression is not None else "none"
+            )
+            validation_passed = (
+                outcome.validation.passed
+                if outcome.validation is not None
+                else outcome.status == "skipped_already_optimal"
+            )
+
+            if outcome.status == "published":
+                job_status = JobStatus.COMPLETED
+                audit_action = AuditAction.PUBLISH
+                completed_count += 1
+            elif outcome.status == "skipped_already_optimal":
+                job_status = JobStatus.SKIPPED
+                audit_action = AuditAction.SKIP
+                completed_count += 1
+            elif outcome.status == "rejected_validation":
+                job_status = JobStatus.FAILED
+                audit_action = AuditAction.REJECT
+                failed_count += 1
+            else:
+                job_status = JobStatus.FAILED
+                audit_action = AuditAction.ERROR
+                failed_count += 1
+
+            with self.db.session_scope() as session:
+                db_job = session.get(JobORM, job_id)
+                assert db_job is not None
+                db_job.status = str(job_status)
+                db_job.technique = algorithm
+                db_job.finished_at = finished_at
+                db_job.error_message = outcome.error
+
+                val_report = (
+                    outcome.validation.model_dump(mode="json")
+                    if outcome.validation is not None
+                    else {"status": outcome.status}
+                )
+                session.add(
+                    ProcessingResultORM(
+                        job_id=job_id,
+                        output_path=str(outcome.published_path) if outcome.published_path else None,
+                        final_size=final_size,
+                        saved_bytes=saved_bytes,
+                        reduction_pct=reduction_pct,
+                        sha256_output=(
+                            outcome.validation.sha256_output if outcome.validation else None
+                        ),
+                        validation_passed=validation_passed,
+                        validation_report_json=val_report,
+                    )
+                )
+
+            self.metrics.record_job_metrics(
+                job_id=job_id,
+                duration_ms=duration_ms,
+                original_size_bytes=orig_size,
+                algorithm=algorithm,
+                detected_format=outcome.detected.detected_format,
+            )
+
+            self.audit.log(
+                action=audit_action,
+                outcome=outcome.status,
+                actor=actor,
+                document_id=doc_id,
+                job_id=job_id,
+                file_path=str(doc_path),
+                detected_format=outcome.detected.detected_format,
+                technique=algorithm,
+                hash_before=outcome.analysis.sha256_original,
+                hash_after=outcome.validation.sha256_output if outcome.validation else None,
+                warnings=outcome.compression.warnings if outcome.compression else (),
+                errors=(outcome.error,) if outcome.error else (),
+            )
+
+            items.append(
+                {
+                    "job_id": job_id,
+                    "document_id": doc_id,
+                    "filename": outcome.detected.path.name,
+                    "detected_format": outcome.detected.detected_format,
+                    "status": outcome.status,
+                    "original_size": orig_size,
+                    "final_size": final_size,
+                    "saved_bytes": saved_bytes,
+                    "reduction_pct": reduction_pct,
+                    "algorithm": algorithm,
+                    "duration_ms": duration_ms,
+                    "validation_passed": validation_passed,
+                    "sha256_original": outcome.analysis.sha256_original,
+                    "sha256_output": (
+                        outcome.validation.sha256_output if outcome.validation else None
+                    ),
+                    "downloadable": outcome.published_path is not None,
+                    "error": outcome.error,
+                }
+            )
+
+        final_batch_status = (
+            BatchStatus.COMPLETED
+            if failed_count == 0
+            else (BatchStatus.COMPLETED_WITH_ERRORS if completed_count > 0 else BatchStatus.FAILED)
+        )
+        with self.db.session_scope() as session:
+            db_batch = session.get(BatchORM, batch_id)
+            if db_batch is not None:
+                db_batch.status = str(final_batch_status)
+                db_batch.completed_files = completed_count
+                db_batch.failed_files = failed_count
+
+        return {
+            "batch_id": batch_id,
+            "status": str(final_batch_status),
+            "total_files": len(document_ids),
+            "completed_files": completed_count,
+            "failed_files": failed_count,
+            "results": items,
+        }
+
+    def list_documents(self, *, limit: int = 200) -> list[dict[str, Any]]:
+        """Lista los documentos registrados junto con su última estimación y análisis."""
+        with self.db.session_scope() as session:
+            docs = (
+                session.execute(
+                    select(DocumentORM).order_by(DocumentORM.registered_at.desc()).limit(limit)
+                )
+                .scalars()
+                .all()
+            )
+            output: list[dict[str, Any]] = []
+            for doc in docs:
+                latest_est = (
+                    session.execute(
+                        select(EstimateORM)
+                        .where(EstimateORM.document_id == doc.id)
+                        .order_by(EstimateORM.created_at.desc())
+                        .limit(1)
+                    )
+                    .scalars()
+                    .first()
+                )
+                latest_ana = (
+                    session.execute(
+                        select(AnalysisORM)
+                        .where(AnalysisORM.document_id == doc.id)
+                        .order_by(AnalysisORM.analyzed_at.desc())
+                        .limit(1)
+                    )
+                    .scalars()
+                    .first()
+                )
+                output.append(
+                    {
+                        "document_id": doc.id,
+                        "filename": doc.filename,
+                        "original_size": doc.original_size,
+                        "declared_ext": doc.declared_ext,
+                        "detected_format": doc.detected_format,
+                        "mime_type": doc.mime_type,
+                        "support_status": doc.support_status,
+                        "is_encrypted": doc.is_encrypted,
+                        "is_corrupted": doc.is_corrupted,
+                        "sha256_original": doc.sha256_original,
+                        "lossless_supported": (
+                            latest_ana.lossless_supported if latest_ana else False
+                        ),
+                        "risk_level": latest_ana.risk_level if latest_ana else "blocked",
+                        "blockers": latest_ana.blockers_json if latest_ana else [],
+                        "estimate": (
+                            {
+                                "mode": latest_est.mode,
+                                "estimated_size": latest_est.estimated_size,
+                                "saved_bytes": latest_est.saved_bytes,
+                                "reduction_pct": latest_est.reduction_pct,
+                                "technique": latest_est.technique,
+                                "risk_level": latest_est.risk_level,
+                                "confidence": latest_est.confidence,
+                            }
+                            if latest_est
+                            else None
+                        ),
+                    }
+                )
+            return output
+
+    def list_results(self, *, limit: int = 200) -> list[dict[str, Any]]:
+        """Lista los resultados procesados ordenados del más reciente al más antiguo."""
+        with self.db.session_scope() as session:
+            rows = (
+                session.execute(
+                    select(ProcessingResultORM, JobORM, DocumentORM)
+                    .join(JobORM, ProcessingResultORM.job_id == JobORM.id)
+                    .join(DocumentORM, JobORM.document_id == DocumentORM.id)
+                    .order_by(ProcessingResultORM.completed_at.desc())
+                    .limit(limit)
+                )
+                .all()
+            )
+            results: list[dict[str, Any]] = []
+            for res, job, doc in rows:
+                results.append(
+                    {
+                        "job_id": job.id,
+                        "document_id": doc.id,
+                        "filename": doc.filename,
+                        "detected_format": doc.detected_format,
+                        "status": job.status,
+                        "original_size": doc.original_size,
+                        "final_size": res.final_size,
+                        "saved_bytes": res.saved_bytes,
+                        "reduction_pct": res.reduction_pct,
+                        "sha256_original": doc.sha256_original,
+                        "sha256_output": res.sha256_output,
+                        "validation_passed": res.validation_passed,
+                        "technique": job.technique,
+                        "downloadable": bool(res.output_path and Path(res.output_path).is_file()),
+                        "completed_at": res.completed_at.isoformat(),
+                        "error": job.error_message,
+                    }
+                )
+            return results
+
+    def get_download_path(self, job_id: str) -> Path | None:
+        """Devuelve la ruta segura de descarga dentro de ``processed_dir`` si existe."""
+        with self.db.session_scope() as session:
+            res = (
+                session.execute(
+                    select(ProcessingResultORM).where(ProcessingResultORM.job_id == job_id)
+                )
+                .scalars()
+                .first()
+            )
+            if res is None or not res.output_path or not res.validation_passed:
+                return None
+            candidate = Path(res.output_path).resolve()
+            if not candidate.is_relative_to(self.storage.processed_dir) or not candidate.is_file():
+                return None
+            return candidate
+
+    def _get_document_path(self, document_id: str) -> Path:
+        with self.db.session_scope() as session:
+            doc = session.get(DocumentORM, document_id)
+            if doc is None:
+                raise KeyError(f"Documento no encontrado: {document_id}")
+            return Path(doc.original_path)
+
+    @staticmethod
+    def _serialize_document(
+        doc_id: str, analysis: FileAnalysis, estimate: CompressionEstimate
+    ) -> dict[str, Any]:
+        det = analysis.detected_file
+        return {
+            "document_id": doc_id,
+            "filename": det.path.name,
+            "original_size": det.file_size,
+            "declared_ext": det.declared_extension,
+            "detected_format": det.detected_format,
+            "mime_type": det.mime_type,
+            "support_status": str(analysis.support_status),
+            "is_encrypted": det.is_encrypted,
+            "is_corrupted": det.is_corrupted,
+            "sha256_original": analysis.sha256_original,
+            "lossless_supported": analysis.lossless_supported,
+            "risk_level": str(analysis.risk_level),
+            "blockers": list(analysis.blockers),
+            "warnings": list(analysis.warnings),
+            "estimate": {
+                "mode": str(estimate.mode),
+                "estimated_size": estimate.estimated_size,
+                "saved_bytes": estimate.estimated_saved_bytes,
+                "reduction_pct": estimate.estimated_reduction_pct,
+                "estimated_duration_sec": estimate.estimated_duration_sec,
+                "technique": estimate.recommended_technique,
+                "risk_level": str(estimate.risk_level),
+                "confidence": str(estimate.confidence),
+                "notes": list(estimate.notes),
+            },
+        }
