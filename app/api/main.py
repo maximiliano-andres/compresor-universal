@@ -11,7 +11,13 @@ from typing import Any
 from uuid import uuid4
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
+from fastapi.responses import (
+    FileResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
@@ -24,6 +30,11 @@ from app.core.logging import configure_logging, get_logger
 from app.detection.signatures import FORMAT_CATALOG
 from app.reporting.exporter import export_audit_to_csv, export_audit_to_json
 from app.security.rate_limit import SlidingWindowRateLimiter
+from app.storage.cloud.base import (
+    CloudAuthenticationError,
+    CloudNotConfiguredError,
+    CloudStorageError,
+)
 
 logger = get_logger(__name__)
 
@@ -355,6 +366,81 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 detail="La limpieza manual requiere confirmación explícita (confirm=true).",
             )
         return service.cleanup_storage(target=body.target, actor=body.actor)
+
+    # Conectores independientes de almacenamiento en la nube (Google Drive, OneDrive, S3)
+    @api.get("/api/cloud/providers")
+    def list_cloud_providers(
+        actor: str = Query(default="local_user"),
+    ) -> list[dict[str, Any]]:
+        return [s.model_dump(mode="json") for s in service.cloud.list_statuses(actor=actor)]
+
+    @api.get("/api/cloud/{provider_id}/auth-url")
+    def cloud_auth_url(
+        provider_id: str,
+        email: str | None = Query(default=None),
+        actor: str = Query(default="local_user"),
+    ) -> dict[str, str]:
+        try:
+            url = service.cloud.start_oauth(provider_id, login_hint=email, actor=actor)
+            return {"provider_id": provider_id, "auth_url": url}
+        except (CloudNotConfiguredError, CloudAuthenticationError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except CloudStorageError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @api.get("/api/cloud/{provider_id}/callback")
+    def cloud_oauth_callback(
+        provider_id: str,
+        code: str = Query(...),
+        state: str = Query(...),
+        actor: str | None = Query(default=None),
+    ) -> RedirectResponse:
+        try:
+            service.cloud.complete_oauth(provider_id, code=code, state=state, actor=actor)
+            return RedirectResponse(url="/?cloud_connected=" + provider_id, status_code=302)
+        except CloudAuthenticationError as exc:
+            raise HTTPException(status_code=401, detail=str(exc)) from exc
+        except CloudStorageError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @api.post("/api/cloud/{provider_id}/disconnect")
+    def cloud_disconnect(
+        provider_id: str, actor: str = Query(default="local_user")
+    ) -> dict[str, Any]:
+        try:
+            status = service.cloud.disconnect(provider_id, actor=actor)
+            return status.model_dump(mode="json")
+        except CloudNotConfiguredError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @api.post("/api/cloud/{provider_id}/upload/{job_id}")
+    def cloud_upload_result(
+        provider_id: str,
+        job_id: str,
+        actor: str = Query(default="local_user"),
+    ) -> dict[str, Any]:
+        path = service.get_download_path(job_id)
+        if path is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Resultado no disponible o validación no aprobada para subir a la nube.",
+            )
+        sha_hex = service.storage.compute_sha256(path)
+        try:
+            res = service.cloud.upload_validated_file(
+                provider_id,
+                local_path=path,
+                sha256_hex=sha_hex,
+                actor=actor,
+                job_id=job_id,
+            )
+            return res.model_dump(mode="json")
+        except CloudNotConfiguredError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except CloudAuthenticationError as exc:
+            raise HTTPException(status_code=401, detail=str(exc)) from exc
+        except CloudStorageError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     @api.get("/api/audit")
     def query_audit(

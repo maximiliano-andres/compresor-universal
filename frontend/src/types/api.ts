@@ -198,3 +198,25 @@ export interface StorageCleanupResponse {
   freed_bytes: number;
   stats: StorageStats;
 }
+
+export interface CloudProviderStatus {
+  provider_id: string;
+  display_name: string;
+  auth_type: "oauth2" | "sigv4";
+  configured: boolean;
+  connected: boolean;
+  account_label: string | null;
+  target_location: string;
+  required_env_vars: string[];
+  notes: string;
+}
+
+export interface CloudUploadResult {
+  provider_id: string;
+  remote_id: string;
+  remote_path: string;
+  filename: string;
+  uploaded_bytes: number;
+  sha256_local: string;
+  duration_ms: number;
+}

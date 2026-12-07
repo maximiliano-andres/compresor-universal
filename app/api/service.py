@@ -18,6 +18,7 @@ from app.core.models import CompressionEstimate, FileAnalysis
 from app.integrity.pipeline import DocumentPipeline
 from app.metrics.engine import MetricsEngine
 from app.queue.manager import ProcessingQueue
+from app.storage.cloud.manager import CloudStorageManager
 from app.storage.database import DatabaseManager
 from app.storage.manager import StorageManager
 from app.storage.orm import (
@@ -45,6 +46,7 @@ class CompressorService:
         self.pipeline = DocumentPipeline(settings, storage=self.storage)
         self.metrics = MetricsEngine(self.db)
         self.audit = AuditEngine(self.db)
+        self.cloud = CloudStorageManager(settings, audit=self.audit)
         self.queue = ProcessingQueue(
             settings,
             self.db,

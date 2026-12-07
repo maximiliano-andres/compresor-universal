@@ -181,6 +181,7 @@ export function App() {
             <ResultsView
               results={results}
               uiMode={uiMode}
+              actor={preferences.actor}
               loading={loadingResults}
               onRefresh={() => void refreshResults()}
             />

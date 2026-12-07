@@ -1,0 +1,397 @@
+"""Proveedor independiente de almacenamiento para Google Drive (OAuth 2.0 + Resumable Upload)."""
+
+from __future__ import annotations
+
+import secrets
+import time
+from contextlib import AbstractContextManager, nullcontext
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlencode
+
+import httpx
+
+from app.core.config import Settings
+from app.core.logging import get_logger
+from app.storage.cloud.base import (
+    CloudAuthenticationError,
+    CloudNotConfiguredError,
+    CloudProviderStatus,
+    CloudStorageProvider,
+    CloudTransferError,
+    CloudUploadResult,
+)
+from app.storage.cloud.secrets import CloudSecretStore
+
+logger = get_logger(__name__)
+
+_GDRIVE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+_GDRIVE_TOKEN_URL = "https://oauth2.googleapis.com/token"  # noqa: S105
+_GDRIVE_USERINFO_URL = "https://www.googleapis.com/oauth2/v2/userinfo"
+_GDRIVE_UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable"
+_GDRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file openid email"
+
+
+class GoogleDriveProvider(CloudStorageProvider):
+    """Conector independiente para Google Drive con permiso mínimo ``drive.file``."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        secret_store: CloudSecretStore,
+        *,
+        http_client: httpx.Client | None = None,
+    ) -> None:
+        self._settings = settings
+        self._secrets = secret_store
+        self._external_client = http_client
+
+    @property
+    def provider_id(self) -> str:
+        return "gdrive"
+
+    @property
+    def display_name(self) -> str:
+        return "Google Drive"
+
+    def _is_configured(self) -> bool:
+        return bool(self._settings.gdrive_client_id and self._settings.gdrive_client_secret)
+
+    def get_status(self, *, actor: str = "local_user") -> CloudProviderStatus:
+        creds = self._secrets.get(self.provider_id, actor=actor)
+        connected = bool(creds and (creds.get("access_token") or creds.get("refresh_token")))
+        email = str(creds.get("email")) if creds and creds.get("email") else None
+        return CloudProviderStatus(
+            provider_id=self.provider_id,
+            display_name=self.display_name,
+            auth_type="oauth2",
+            configured=self._is_configured(),
+            connected=connected,
+            account_label=email,
+            target_location=f"Google Drive / {self._settings.gdrive_folder_name}",
+            required_env_vars=("COMPRESOR_GDRIVE_CLIENT_ID", "COMPRESOR_GDRIVE_CLIENT_SECRET"),
+            notes="Permiso mínimo drive.file: solo accede a archivos subidos por Compresor Pro.",
+        )
+
+    def build_auth_url(self, *, login_hint: str | None = None) -> tuple[str, str]:
+        if not self._is_configured():
+            logger.warning(
+                "gdrive_not_configured",
+                module_folder="app/storage/cloud/gdrive",
+                reason="Faltan COMPRESOR_GDRIVE_CLIENT_ID o COMPRESOR_GDRIVE_CLIENT_SECRET.",
+            )
+            raise CloudNotConfiguredError(
+                "Google Drive no está configurado. Define COMPRESOR_GDRIVE_CLIENT_ID y "
+                "COMPRESOR_GDRIVE_CLIENT_SECRET.",
+                provider=self.provider_id,
+                code="missing_credentials",
+            )
+
+        state = secrets.token_urlsafe(32)
+        query_params: dict[str, str] = {
+            "client_id": self._settings.gdrive_client_id or "",
+            "redirect_uri": self._settings.gdrive_redirect_uri,
+            "response_type": "code",
+            "scope": _GDRIVE_SCOPE,
+            "access_type": "offline",
+            "prompt": "consent",
+            "state": state,
+        }
+        if login_hint:
+            query_params["login_hint"] = login_hint.strip()
+        params = urlencode(query_params)
+        logger.info(
+            "gdrive_auth_url_created",
+            module_folder="app/storage/cloud/gdrive",
+            has_login_hint=bool(login_hint),
+        )
+        return f"{_GDRIVE_AUTH_URL}?{params}", state
+
+    def handle_oauth_callback(
+        self,
+        *,
+        code: str,
+        state: str,
+        expected_state: str,
+        actor: str = "local_user",
+    ) -> CloudProviderStatus:
+        if not expected_state or not secrets.compare_digest(state, expected_state):
+            logger.error(
+                "gdrive_oauth_csrf_mismatch",
+                module_folder="app/storage/cloud/gdrive",
+                error="Estado CSRF inválido en callback de Google Drive.",
+            )
+            raise CloudAuthenticationError(
+                "Validación de seguridad CSRF fallida en el callback de Google Drive.",
+                provider=self.provider_id,
+                code="invalid_csrf_state",
+            )
+
+        if not self._is_configured():
+            raise CloudNotConfiguredError(
+                "Google Drive no está configurado.",
+                provider=self.provider_id,
+                code="missing_credentials",
+            )
+
+        with self._client() as client:
+            try:
+                token_res = client.post(
+                    _GDRIVE_TOKEN_URL,
+                    data={
+                        "code": code,
+                        "client_id": self._settings.gdrive_client_id or "",
+                        "client_secret": self._settings.gdrive_client_secret or "",
+                        "redirect_uri": self._settings.gdrive_redirect_uri,
+                        "grant_type": "authorization_code",
+                    },
+                )
+            except httpx.HTTPError as exc:
+                logger.error(
+                    "gdrive_token_exchange_network_error",
+                    module_folder="app/storage/cloud/gdrive",
+                    error=str(exc),
+                )
+                raise CloudTransferError(
+                    f"Error de red al autenticar con Google Drive: {exc}",
+                    provider=self.provider_id,
+                    code="network_error",
+                    retryable=True,
+                ) from exc
+
+            if token_res.status_code != 200:
+                logger.error(
+                    "gdrive_token_exchange_failed",
+                    module_folder="app/storage/cloud/gdrive",
+                    status_code=token_res.status_code,
+                    error="Google rechazó el intercambio de código OAuth.",
+                )
+                raise CloudAuthenticationError(
+                    f"Google rechazó la autorización (HTTP {token_res.status_code}).",
+                    provider=self.provider_id,
+                    code="oauth_exchange_failed",
+                )
+
+            token_data: dict[str, Any] = token_res.json()
+            access_token = str(token_data.get("access_token") or "")
+            refresh_token = str(token_data.get("refresh_token") or "")
+            expires_in = int(token_data.get("expires_in") or 3600)
+
+            email = self._fetch_user_email(client, access_token)
+            self._secrets.set(
+                self.provider_id,
+                {
+                    "access_token": access_token,
+                    "refresh_token": refresh_token,
+                    "expires_at": time.time() + expires_in - 60,
+                    "email": email,
+                },
+                actor=actor,
+            )
+            logger.info(
+                "gdrive_connected",
+                module_folder="app/storage/cloud/gdrive",
+                account=email or "desconocido",
+                actor=actor,
+            )
+            return self.get_status(actor=actor)
+
+    def disconnect(self, *, actor: str = "local_user") -> None:
+        self._secrets.delete(self.provider_id, actor=actor)
+        logger.info("gdrive_disconnected", module_folder="app/storage/cloud/gdrive", actor=actor)
+
+    def upload_file(
+        self,
+        local_path: Path,
+        *,
+        remote_name: str | None = None,
+        sha256_hex: str = "",
+        actor: str = "local_user",
+    ) -> CloudUploadResult:
+        if not local_path.is_file():
+            raise CloudTransferError(
+                f"Archivo local inexistente para subir a Google Drive: {local_path}",
+                provider=self.provider_id,
+                code="local_file_missing",
+            )
+
+        start = time.perf_counter()
+        file_size = local_path.stat().st_size
+        target_name = Path(remote_name or local_path.name).name
+
+        with self._client() as client:
+            token = self._ensure_valid_access_token(client, actor=actor)
+            session_uri = self._init_resumable_session(client, token, target_name, file_size)
+            remote_meta = self._upload_chunks(client, session_uri, local_path, file_size)
+
+        duration_ms = round((time.perf_counter() - start) * 1000.0, 2)
+        remote_id = str(remote_meta.get("id") or "unknown")
+        logger.info(
+            "gdrive_upload_succeeded",
+            module_folder="app/storage/cloud/gdrive",
+            file_path=str(local_path),
+            filename=target_name,
+            remote_id=remote_id,
+            uploaded_bytes=file_size,
+            duration_ms=duration_ms,
+        )
+        return CloudUploadResult(
+            provider_id=self.provider_id,
+            remote_id=remote_id,
+            remote_path=f"{self._settings.gdrive_folder_name}/{target_name}",
+            filename=target_name,
+            uploaded_bytes=file_size,
+            sha256_local=sha256_hex,
+            duration_ms=duration_ms,
+        )
+
+    def _ensure_valid_access_token(self, client: httpx.Client, *, actor: str = "local_user") -> str:
+        creds = self._secrets.get(self.provider_id, actor=actor)
+        if not creds:
+            raise CloudAuthenticationError(
+                "Google Drive no está conectado. Inicia sesión desde Configuración.",
+                provider=self.provider_id,
+                code="not_connected",
+            )
+        access_token = str(creds.get("access_token") or "")
+        expires_at = float(creds.get("expires_at") or 0)
+        if access_token and time.time() < expires_at:
+            return access_token
+
+        refresh_token = str(creds.get("refresh_token") or "")
+        if not refresh_token or not self._is_configured():
+            raise CloudAuthenticationError(
+                "La sesión de Google Drive expiró y no hay refresh_token válido. Reconecta.",
+                provider=self.provider_id,
+                code="token_expired",
+            )
+
+        res = client.post(
+            _GDRIVE_TOKEN_URL,
+            data={
+                "client_id": self._settings.gdrive_client_id or "",
+                "client_secret": self._settings.gdrive_client_secret or "",
+                "refresh_token": refresh_token,
+                "grant_type": "refresh_token",
+            },
+        )
+        if res.status_code != 200:
+            logger.error(
+                "gdrive_token_refresh_failed",
+                module_folder="app/storage/cloud/gdrive",
+                status_code=res.status_code,
+            )
+            raise CloudAuthenticationError(
+                "No se pudo renovar el token de Google Drive. Vuelve a conectar tu cuenta.",
+                provider=self.provider_id,
+                code="refresh_failed",
+            )
+        refreshed = res.json()
+        new_token = str(refreshed.get("access_token") or "")
+        creds["access_token"] = new_token
+        creds["expires_at"] = time.time() + int(refreshed.get("expires_in") or 3600) - 60
+        self._secrets.set(self.provider_id, creds, actor=actor)
+        logger.info("gdrive_token_refreshed", module_folder="app/storage/cloud/gdrive", actor=actor)
+        return new_token
+
+    def _init_resumable_session(
+        self, client: httpx.Client, token: str, filename: str, file_size: int
+    ) -> str:
+        res = client.post(
+            _GDRIVE_UPLOAD_URL,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "X-Upload-Content-Length": str(file_size),
+                "Content-Type": "application/json; charset=UTF-8",
+            },
+            json={"name": filename},
+        )
+        if res.status_code in {401, 403}:
+            raise CloudAuthenticationError(
+                f"Permiso denegado en Google Drive (HTTP {res.status_code}).",
+                provider=self.provider_id,
+                code="auth_denied",
+            )
+        location = res.headers.get("location")
+        if res.status_code not in {200, 201} or not location:
+            raise CloudTransferError(
+                f"Google Drive no inició sesión resumable (HTTP {res.status_code}).",
+                provider=self.provider_id,
+                code="session_init_failed",
+                retryable=res.status_code in {429, 500, 502, 503, 504},
+            )
+        return str(location)
+
+    def _upload_chunks(
+        self, client: httpx.Client, session_uri: str, local_path: Path, file_size: int
+    ) -> dict[str, Any]:
+        chunk_size = self._settings.cloud_chunk_size_bytes
+        offset = 0
+        last_body: dict[str, Any] = {}
+
+        with local_path.open("rb") as handle:
+            while offset < file_size or (file_size == 0 and offset == 0):
+                chunk = handle.read(chunk_size)
+                end = offset + len(chunk) - 1
+                headers = (
+                    {"Content-Range": f"bytes {offset}-{end}/{file_size}"}
+                    if file_size > 0
+                    else {"Content-Length": "0"}
+                )
+                res = self._put_with_retry(client, session_uri, chunk, headers)
+                if res.status_code in {200, 201}:
+                    last_body = res.json() if res.content else {}
+                    break
+                if res.status_code != 308:
+                    raise CloudTransferError(
+                        f"Error subiendo bloque a Google Drive (HTTP {res.status_code}).",
+                        provider=self.provider_id,
+                        code="chunk_upload_failed",
+                        retryable=res.status_code in {429, 500, 502, 503, 504},
+                    )
+                offset += len(chunk)
+                if file_size == 0:
+                    break
+        return last_body
+
+    def _put_with_retry(
+        self, client: httpx.Client, url: str, content: bytes, headers: dict[str, str]
+    ) -> httpx.Response:
+        attempts = self._settings.cloud_max_retries + 1
+        last_exc: Exception | None = None
+        for attempt in range(attempts):
+            try:
+                res = client.put(url, content=content, headers=headers)
+                if res.status_code not in {429, 500, 502, 503, 504} or attempt == attempts - 1:
+                    return res
+            except httpx.HTTPError as exc:
+                last_exc = exc
+                if attempt == attempts - 1:
+                    raise CloudTransferError(
+                        f"Fallo de red subiendo a Google Drive tras {attempts} intentos: {exc}",
+                        provider=self.provider_id,
+                        code="network_retry_exhausted",
+                        retryable=True,
+                    ) from exc
+            time.sleep(0.2 * (attempt + 1))
+        raise CloudTransferError(
+            f"Error inesperado de transferencia en Google Drive: {last_exc}",
+            provider=self.provider_id,
+            code="transfer_error",
+        )
+
+    @staticmethod
+    def _fetch_user_email(client: httpx.Client, token: str) -> str | None:
+        try:
+            res = client.get(_GDRIVE_USERINFO_URL, headers={"Authorization": f"Bearer {token}"})
+            if res.status_code == 200:
+                email = res.json().get("email")
+                return str(email) if email else None
+        except Exception:
+            return None
+        return None
+
+    def _client(self) -> AbstractContextManager[httpx.Client]:
+        if self._external_client is not None:
+            return nullcontext(self._external_client)
+        return httpx.Client(timeout=self._settings.cloud_timeout_seconds)

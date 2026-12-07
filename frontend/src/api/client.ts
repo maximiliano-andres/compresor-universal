@@ -2,6 +2,8 @@ import type {
   AuditRecord,
   BatchProgress,
   BatchSubmitResponse,
+  CloudProviderStatus,
+  CloudUploadResult,
   DashboardSummary,
   DiagnosticLogsResponse,
   FormatsResponse,
@@ -116,6 +118,31 @@ export const apiClient = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ target, confirm: true, actor }),
     }),
+
+  getCloudProviders: (actor = "local_user") =>
+    requestJson<CloudProviderStatus[]>(
+      `/api/cloud/providers?actor=${encodeURIComponent(actor)}`,
+    ),
+
+  getCloudAuthUrl: (providerId: string, email?: string, actor = "local_user") => {
+    const params = new URLSearchParams({ actor });
+    if (email?.trim()) params.set("email", email.trim());
+    return requestJson<{ provider_id: string; auth_url: string }>(
+      `/api/cloud/${encodeURIComponent(providerId)}/auth-url?${params.toString()}`,
+    );
+  },
+
+  disconnectCloudProvider: (providerId: string, actor: string) =>
+    requestJson<CloudProviderStatus>(
+      `/api/cloud/${encodeURIComponent(providerId)}/disconnect?actor=${encodeURIComponent(actor)}`,
+      { method: "POST" },
+    ),
+
+  uploadResultToCloud: (providerId: string, jobId: string, actor: string) =>
+    requestJson<CloudUploadResult>(
+      `/api/cloud/${encodeURIComponent(providerId)}/upload/${encodeURIComponent(jobId)}?actor=${encodeURIComponent(actor)}`,
+      { method: "POST" },
+    ),
 
   getBatchStreamUrl: (batchId: string) =>
     `/api/batches/${encodeURIComponent(batchId)}/stream`,

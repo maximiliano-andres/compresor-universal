@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiClient } from "../api/client";
-import type { FormatsResponse, SessionPreferences, StorageStats } from "../types/api";
+import type {
+  CloudProviderStatus,
+  FormatsResponse,
+  SessionPreferences,
+  StorageStats,
+} from "../types/api";
 import { formatBytes, supportLabel } from "../utils/format";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
@@ -14,6 +19,11 @@ interface SettingsViewProps {
 export function SettingsView({ preferences, onUpdatePreferences }: SettingsViewProps) {
   const [formatsData, setFormatsData] = useState<FormatsResponse | null>(null);
   const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
+  const [cloudProviders, setCloudProviders] = useState<CloudProviderStatus[]>([]);
+  const [cloudMessage, setCloudMessage] = useState<string | null>(null);
+  const [cloudEmail, setCloudEmail] = useState("");
+  const [cloudLoginProvider, setCloudLoginProvider] = useState<"gdrive" | "onedrive">("gdrive");
+  const [cloudConnecting, setCloudConnecting] = useState(false);
   const [cleanupTarget, setCleanupTarget] = useState<"staging" | "processed" | null>(null);
   const [cleanupMessage, setCleanupMessage] = useState<string | null>(null);
   const [searchFmt, setSearchFmt] = useState("");
@@ -27,10 +37,81 @@ export function SettingsView({ preferences, onUpdatePreferences }: SettingsViewP
     }
   }, []);
 
+  const loadCloudProviders = useCallback(async () => {
+    try {
+      setCloudProviders(await apiClient.getCloudProviders(preferences.actor));
+    } catch {
+      setCloudProviders([]);
+    }
+  }, [preferences.actor]);
+
   useEffect(() => {
     void apiClient.getFormats().then(setFormatsData).catch(() => setFormatsData(null));
     void loadStorageStats();
-  }, [loadStorageStats]);
+    void loadCloudProviders();
+
+    const params = new URLSearchParams(window.location.search);
+    const connectedProv = params.get("cloud_connected");
+    if (connectedProv) {
+      setCloudMessage(`¡Conexión autorizada correctamente con ${connectedProv}!`);
+      params.delete("cloud_connected");
+      const nextUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ""}`;
+      window.history.replaceState({}, "", nextUrl);
+    }
+  }, [loadStorageStats, loadCloudProviders]);
+
+  const handleEmailChange = (value: string) => {
+    setCloudEmail(value);
+    const domain = value.trim().toLowerCase().split("@")[1] ?? "";
+    if (domain === "gmail.com" || domain === "googlemail.com") {
+      setCloudLoginProvider("gdrive");
+    } else if (
+      domain.startsWith("outlook.") ||
+      domain.startsWith("hotmail.") ||
+      domain.startsWith("live.") ||
+      domain === "msn.com"
+    ) {
+      setCloudLoginProvider("onedrive");
+    }
+  };
+
+  const handleCloudConnect = async (providerId: string, emailHint?: string) => {
+    setCloudMessage(null);
+    setCloudConnecting(true);
+    try {
+      const { auth_url } = await apiClient.getCloudAuthUrl(
+        providerId,
+        emailHint,
+        preferences.actor,
+      );
+      window.location.href = auth_url;
+    } catch (err) {
+      setCloudMessage(err instanceof Error ? err.message : "No se pudo iniciar la conexión.");
+    } finally {
+      setCloudConnecting(false);
+    }
+  };
+
+  const handleEmailLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = cloudEmail.trim();
+    if (!clean || !clean.includes("@") || !clean.includes(".")) {
+      setCloudMessage("Ingresa un correo electrónico válido (ej. finanzas@empresa.cl).");
+      return;
+    }
+    await handleCloudConnect(cloudLoginProvider, clean);
+  };
+
+  const handleCloudDisconnect = async (providerId: string) => {
+    setCloudMessage(null);
+    try {
+      await apiClient.disconnectCloudProvider(providerId, preferences.actor);
+      await loadCloudProviders();
+      setCloudMessage(`Proveedor ${providerId} desconectado correctamente.`);
+    } catch (err) {
+      setCloudMessage(err instanceof Error ? err.message : "Error desconectando proveedor.");
+    }
+  };
 
   const handleConfirmCleanup = async () => {
     if (!cleanupTarget) return;
@@ -176,6 +257,162 @@ export function SettingsView({ preferences, onUpdatePreferences }: SettingsViewP
           </div>
         </section>
       </div>
+
+      {/* Conectores independientes de almacenamiento en la nube */}
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h2 className="panel-title">Almacenamiento en la Nube (Conectores Independientes)</h2>
+            <p className="panel-subtitle">
+              La compresión y validación siguen siendo 100% locales; la nube solo recibe resultados
+              aprobados.
+            </p>
+          </div>
+        </div>
+        <div className="panel-body">
+          {cloudMessage && (
+            <div className="alert alert-info" style={{ marginBottom: 14 }}>
+              {cloudMessage}
+            </div>
+          )}
+
+          {/* Inicio de sesión por correo electrónico con solicitud oficial de permisos OAuth 2.0 */}
+          <form
+            onSubmit={(e) => void handleEmailLoginSubmit(e)}
+            style={{
+              padding: 16,
+              borderRadius: "var(--radius-md)",
+              border: "1px solid var(--color-border)",
+              background: "var(--color-surface-subtle)",
+              marginBottom: 18,
+              display: "grid",
+              gap: 12,
+            }}
+          >
+            <div>
+              <strong style={{ fontSize: 14 }}>Conectar con tu correo electrónico</strong>
+              <p className="panel-subtitle" style={{ marginTop: 2 }}>
+                Ingresa tu correo para abrir la pantalla oficial de permisos de Google o Microsoft.
+                Nunca te pediremos ni guardaremos tu contraseña.
+              </p>
+            </div>
+
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: 10,
+                alignItems: "center",
+              }}
+            >
+              <input
+                type="email"
+                className="input"
+                style={{ flex: "1 1 240px", minWidth: 220 }}
+                placeholder="ej. finanzas@empresa.cl o usuario@gmail.com"
+                value={cloudEmail}
+                onChange={(e) => handleEmailChange(e.target.value)}
+                aria-label="Correo electrónico para conectar a la nube"
+                required
+              />
+
+              <div className="mode-switch" role="group" aria-label="Servicio de nube">
+                <button
+                  type="button"
+                  className={cloudLoginProvider === "gdrive" ? "active" : ""}
+                  onClick={() => setCloudLoginProvider("gdrive")}
+                >
+                  Google Drive
+                </button>
+                <button
+                  type="button"
+                  className={cloudLoginProvider === "onedrive" ? "active" : ""}
+                  onClick={() => setCloudLoginProvider("onedrive")}
+                >
+                  OneDrive
+                </button>
+              </div>
+
+              <Button type="submit" variant="primary" disabled={cloudConnecting}>
+                {cloudConnecting ? "Abriendo permisos..." : "Continuar y autorizar permisos"}
+              </Button>
+            </div>
+
+            <div style={{ fontSize: 12, color: "var(--color-text-muted)" }}>
+              {cloudLoginProvider === "gdrive" ? (
+                <>
+                  <strong>Permisos que solicitará Google:</strong> solo acceso a archivos subidos
+                  por Compresor Pro (<code>drive.file</code>) y tu dirección de correo para
+                  identificar la cuenta.
+                </>
+              ) : (
+                <>
+                  <strong>Permisos que solicitará Microsoft:</strong> solo la carpeta aislada de la
+                  aplicación (<code>Files.ReadWrite.AppFolder</code>) y tu correo de cuenta.
+                </>
+              )}
+            </div>
+          </form>
+
+          <div className="docs-grid">
+            {cloudProviders.map((prov) => (
+              <article key={prov.provider_id} className="doc-card">
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <h3>{prov.display_name}</h3>
+                  <Badge
+                    tone={
+                      prov.connected ? "success" : prov.configured ? "info" : "neutral"
+                    }
+                  >
+                    {prov.connected
+                      ? "Conectado"
+                      : prov.configured
+                        ? "Listo para conectar"
+                        : "Sin configurar"}
+                  </Badge>
+                </div>
+                <p>{prov.notes}</p>
+                <div className="mono" style={{ fontSize: 11, color: "var(--color-text-muted)" }}>
+                  Destino: {prov.target_location}
+                </div>
+                {prov.account_label && (
+                  <div style={{ fontSize: 12, fontWeight: 600, color: "var(--color-success)" }}>
+                    Cuenta: {prov.account_label}
+                  </div>
+                )}
+                {!prov.configured && prov.required_env_vars.length > 0 && (
+                  <div className="mono" style={{ fontSize: 11, color: "var(--color-text-muted)" }}>
+                    Variables: {prov.required_env_vars.join(", ")}
+                  </div>
+                )}
+                <div className="toolbar" style={{ marginTop: 6 }}>
+                  {prov.auth_type === "oauth2" && !prov.connected && (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={!prov.configured}
+                      onClick={() =>
+                        void handleCloudConnect(prov.provider_id, cloudEmail.trim() || undefined)
+                      }
+                    >
+                      Conectar con correo
+                    </Button>
+                  )}
+                  {prov.auth_type === "oauth2" && prov.connected && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => void handleCloudDisconnect(prov.provider_id)}
+                    >
+                      Desconectar
+                    </Button>
+                  )}
+                </div>
+              </article>
+            ))}
+          </div>
+        </div>
+      </section>
 
       {/* Gestión segura de espacio en disco */}
       <section className="panel">

@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { apiClient } from "../api/client";
-import type { ProcessingResultItem } from "../types/api";
+import type { CloudProviderStatus, ProcessingResultItem } from "../types/api";
 import {
   formatBytes,
   formatDateTime,
@@ -20,15 +20,35 @@ import { Modal } from "../components/ui/Modal";
 interface ResultsViewProps {
   results: ProcessingResultItem[];
   uiMode: UiMode;
+  actor: string;
   loading: boolean;
   onRefresh: () => void;
 }
 
-export function ResultsView({ results, uiMode, loading, onRefresh }: ResultsViewProps) {
+export function ResultsView({ results, uiMode, actor, loading, onRefresh }: ResultsViewProps) {
   const [selectedDetail, setSelectedDetail] = useState<ProcessingResultItem | null>(null);
   const [selectedJobIds, setSelectedJobIds] = useState<Set<string>>(new Set());
   const [downloadingZip, setDownloadingZip] = useState(false);
   const [zipError, setZipError] = useState<string | null>(null);
+  const [connectedClouds, setConnectedClouds] = useState<CloudProviderStatus[]>([]);
+  const [cloudUploadStatus, setCloudUploadStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    void apiClient
+      .getCloudProviders(actor)
+      .then((list) => setConnectedClouds(list.filter((p) => p.connected)))
+      .catch(() => setConnectedClouds([]));
+  }, [actor]);
+
+  const handleUploadToCloud = async (providerId: string, jobId: string) => {
+    setCloudUploadStatus(`Subiendo a ${providerId}...`);
+    try {
+      const res = await apiClient.uploadResultToCloud(providerId, jobId, actor);
+      setCloudUploadStatus(`Guardado en ${res.remote_path}`);
+    } catch (err) {
+      setCloudUploadStatus(err instanceof Error ? err.message : "Error subiendo a la nube.");
+    }
+  };
 
   const downloadableResults = useMemo(
     () => results.filter((r) => r.downloadable),
@@ -310,6 +330,28 @@ export function ResultsView({ results, uiMode, loading, onRefresh }: ResultsView
               labelOriginal="Peso original (intacto)"
               labelFinal={`Peso final (-${selectedDetail.reduction_pct}%)`}
             />
+
+            {selectedDetail.downloadable && connectedClouds.length > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <div className="toolbar">
+                  {connectedClouds.map((cloud) => (
+                    <Button
+                      key={cloud.provider_id}
+                      variant="secondary"
+                      size="sm"
+                      onClick={() =>
+                        void handleUploadToCloud(cloud.provider_id, selectedDetail.job_id)
+                      }
+                    >
+                      Guardar en {cloud.display_name}
+                    </Button>
+                  ))}
+                </div>
+                {cloudUploadStatus && (
+                  <div className="alert alert-info">{cloudUploadStatus}</div>
+                )}
+              </div>
+            )}
 
             <dl className="detail-kv">
               <dt>Estado</dt>
