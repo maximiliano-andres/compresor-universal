@@ -46,6 +46,25 @@ class ProcessingQueue:
 
         self._cancel_events: dict[str, asyncio.Event] = {}
         self._active_tasks: dict[str, asyncio.Task[dict[str, Any]]] = {}
+        self._executor: ProcessPoolExecutor | None = None
+
+    def _get_or_create_executor(self) -> ProcessPoolExecutor | None:
+        if not self._use_multiprocessing:
+            return None
+        if self._executor is None:
+            mp_ctx = multiprocessing.get_context("spawn")
+            self._executor = ProcessPoolExecutor(
+                max_workers=self._settings.max_workers,
+                mp_context=mp_ctx,
+                max_tasks_per_child=50,
+            )
+        return self._executor
+
+    def shutdown(self) -> None:
+        """Cierra ordenadamente el pool persistente de workers."""
+        if self._executor is not None:
+            self._executor.shutdown(wait=True, cancel_futures=False)
+            self._executor = None
 
     def recover_interrupted_jobs(self) -> int:
         """Recupera trabajos huérfanos tras una interrupción inesperada del proceso.
@@ -234,56 +253,44 @@ class ProcessingQueue:
 
         semaphore = asyncio.Semaphore(self._settings.max_workers)
         loop = asyncio.get_running_loop()
+        executor = self._get_or_create_executor()
 
-        if self._use_multiprocessing:
-            mp_ctx = multiprocessing.get_context("spawn")
-            executor: ProcessPoolExecutor | None = ProcessPoolExecutor(
-                max_workers=self._settings.max_workers,
-                mp_context=mp_ctx,
-            )
-        else:
-            executor = None
+        async def _run_one(wtask: WorkerTask) -> None:
+            async with semaphore:
+                if cancel_event.is_set():
+                    self._mark_job_cancelled(wtask.job_id)
+                    return
 
-        try:
-            async def _run_one(wtask: WorkerTask) -> None:
-                async with semaphore:
-                    if cancel_event.is_set():
-                        self._mark_job_cancelled(wtask.job_id)
-                        return
+                self._mark_job_running(wtask.job_id)
+                try:
+                    awaitable: Awaitable[WorkerResult]
+                    if executor is not None:
+                        awaitable = loop.run_in_executor(executor, execute_worker_task, wtask)
+                    else:
+                        awaitable = asyncio.to_thread(execute_worker_task, wtask)
 
-                    self._mark_job_running(wtask.job_id)
-                    try:
-                        awaitable: Awaitable[WorkerResult]
-                        if executor is not None:
-                            awaitable = loop.run_in_executor(executor, execute_worker_task, wtask)
-                        else:
-                            awaitable = asyncio.to_thread(execute_worker_task, wtask)
+                    wresult = await asyncio.wait_for(
+                        awaitable, timeout=float(self._settings.job_timeout_seconds)
+                    )
+                    self._persist_worker_result(wresult, actor=actor)
+                except TimeoutError:
+                    self._mark_job_failed(
+                        wtask.job_id,
+                        wtask.document_id,
+                        wtask.file_path,
+                        f"Timeout de procesamiento ({self._settings.job_timeout_seconds}s).",
+                        actor=actor,
+                    )
+                except Exception as exc:
+                    self._mark_job_failed(
+                        wtask.job_id,
+                        wtask.document_id,
+                        wtask.file_path,
+                        f"Error inesperado en worker: {exc}",
+                        actor=actor,
+                    )
 
-                        wresult = await asyncio.wait_for(
-                            awaitable, timeout=float(self._settings.job_timeout_seconds)
-                        )
-                        self._persist_worker_result(wresult, actor=actor)
-                    except TimeoutError:
-                        self._mark_job_failed(
-                            wtask.job_id,
-                            wtask.document_id,
-                            wtask.file_path,
-                            f"Timeout de procesamiento ({self._settings.job_timeout_seconds}s).",
-                            actor=actor,
-                        )
-                    except Exception as exc:
-                        self._mark_job_failed(
-                            wtask.job_id,
-                            wtask.document_id,
-                            wtask.file_path,
-                            f"Error inesperado en worker: {exc}",
-                            actor=actor,
-                        )
-
-            await asyncio.gather(*(_run_one(t) for t in tasks_to_run))
-        finally:
-            if executor is not None:
-                executor.shutdown(wait=True, cancel_futures=cancel_event.is_set())
+        await asyncio.gather(*(_run_one(t) for t in tasks_to_run))
 
         self._finalize_batch_status(batch_id, cancel_event.is_set())
         return self.get_batch_progress(batch_id)

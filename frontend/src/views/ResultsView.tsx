@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { apiClient } from "../api/client";
 import type { ProcessingResultItem } from "../types/api";
 import {
@@ -21,6 +21,53 @@ interface ResultsViewProps {
 
 export function ResultsView({ results, loading, onRefresh }: ResultsViewProps) {
   const [selectedDetail, setSelectedDetail] = useState<ProcessingResultItem | null>(null);
+  const [selectedJobIds, setSelectedJobIds] = useState<Set<string>>(new Set());
+  const [downloadingZip, setDownloadingZip] = useState(false);
+  const [zipError, setZipError] = useState<string | null>(null);
+
+  const downloadableResults = useMemo(
+    () => results.filter((r) => r.downloadable),
+    [results],
+  );
+
+  const toggleAll = () => {
+    if (selectedJobIds.size === downloadableResults.length && downloadableResults.length > 0) {
+      setSelectedJobIds(new Set());
+    } else {
+      setSelectedJobIds(new Set(downloadableResults.map((r) => r.job_id)));
+    }
+  };
+
+  const toggleOne = (jobId: string) => {
+    setSelectedJobIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(jobId)) next.delete(jobId);
+      else next.add(jobId);
+      return next;
+    });
+  };
+
+  const handleBulkZipDownload = async () => {
+    const ids = Array.from(selectedJobIds);
+    if (ids.length === 0) return;
+    setDownloadingZip(true);
+    setZipError(null);
+    try {
+      const blob = await apiClient.downloadResultsZip(ids);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `resultados_optimizados_${ids.length}_archivos.zip`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setZipError(err instanceof Error ? err.message : "Error generando el archivo ZIP.");
+    } finally {
+      setDownloadingZip(false);
+    }
+  };
 
   return (
     <>
@@ -30,19 +77,52 @@ export function ResultsView({ results, loading, onRefresh }: ResultsViewProps) {
             <h2 className="panel-title">Resultados Procesados ({results.length})</h2>
             <p className="panel-subtitle">
               Solo los archivos que superaron la validación binaria, estructural y semántica están
-              habilitados para descarga.
+              habilitados para descarga individual o en paquete ZIP con manifiesto SHA-256.
             </p>
           </div>
-          <Button variant="secondary" onClick={onRefresh} disabled={loading}>
-            <IconRefresh />
-            <span>{loading ? "Actualizando..." : "Actualizar"}</span>
-          </Button>
+          <div className="toolbar">
+            <Button
+              variant="primary"
+              disabled={selectedJobIds.size === 0 || downloadingZip}
+              onClick={() => void handleBulkZipDownload()}
+            >
+              <IconDownload />
+              <span>
+                {downloadingZip
+                  ? "Empaquetando ZIP..."
+                  : `Descargar seleccionados (${selectedJobIds.size}) .zip`}
+              </span>
+            </Button>
+            <Button variant="secondary" onClick={onRefresh} disabled={loading}>
+              <IconRefresh />
+              <span>{loading ? "Actualizando..." : "Actualizar"}</span>
+            </Button>
+          </div>
         </div>
+
+        {zipError && (
+          <div style={{ padding: "12px 20px 0" }}>
+            <div className="alert alert-error" role="alert">
+              {zipError}
+            </div>
+          </div>
+        )}
 
         <div className="table-wrap">
           <table className="data-table">
             <thead>
               <tr>
+                <th style={{ width: 40 }}>
+                  <input
+                    type="checkbox"
+                    aria-label="Seleccionar todos los resultados descargables"
+                    checked={
+                      downloadableResults.length > 0 &&
+                      selectedJobIds.size === downloadableResults.length
+                    }
+                    onChange={toggleAll}
+                  />
+                </th>
                 <th>Documento</th>
                 <th>Formato</th>
                 <th className="text-right">Original</th>
@@ -56,13 +136,22 @@ export function ResultsView({ results, loading, onRefresh }: ResultsViewProps) {
             <tbody>
               {results.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="empty-cell">
+                  <td colSpan={9} className="empty-cell">
                     No existen resultados procesados todavía.
                   </td>
                 </tr>
               ) : (
                 results.map((item) => (
                   <tr key={item.job_id}>
+                    <td>
+                      <input
+                        type="checkbox"
+                        disabled={!item.downloadable}
+                        checked={selectedJobIds.has(item.job_id)}
+                        aria-label={`Seleccionar ${item.filename} para ZIP`}
+                        onChange={() => toggleOne(item.job_id)}
+                      />
+                    </td>
                     <td>
                       <div style={{ fontWeight: 600 }}>{item.filename}</div>
                       <div className="mono" style={{ fontSize: 11, color: "var(--color-text-muted)" }}>

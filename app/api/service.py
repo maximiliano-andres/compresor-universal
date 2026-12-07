@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,7 @@ from uuid import uuid4
 from sqlalchemy import select
 
 from app.audit.engine import AuditEngine
+from app.core import json_fast
 from app.core.config import Settings
 from app.core.enums import AuditAction, BatchStatus, JobStatus
 from app.core.models import CompressionEstimate, FileAnalysis
@@ -464,6 +466,99 @@ class CompressorService:
             if not candidate.is_relative_to(self.storage.processed_dir) or not candidate.is_file():
                 return None
             return candidate
+
+    def get_batch_downloadable_job_ids(self, batch_id: str) -> list[str]:
+        """Devuelve los ``job_id`` validados y descargables pertenecientes a un lote."""
+        with self.db.session_scope() as session:
+            rows = (
+                session.execute(
+                    select(JobORM.id, ProcessingResultORM.output_path)
+                    .join(ProcessingResultORM, ProcessingResultORM.job_id == JobORM.id)
+                    .where(
+                        JobORM.batch_id == batch_id,
+                        ProcessingResultORM.validation_passed.is_(True),
+                        ProcessingResultORM.output_path.is_not(None),
+                    )
+                )
+                .all()
+            )
+            return [job_id for job_id, out_path in rows if out_path and Path(out_path).is_file()]
+
+    def create_results_zip(self, job_ids: list[str], *, target_zip: Path) -> int:
+        """Empaqueta resultados validados en un ZIP junto con ``manifest_integridad.json``.
+
+        Devuelve la cantidad de documentos incluidos. Solo incluye archivos aprobados
+        dentro de ``processed_dir``.
+        """
+        manifest_items: list[dict[str, Any]] = []
+        used_names: set[str] = set()
+
+        with self.db.session_scope() as session:
+            rows = (
+                session.execute(
+                    select(ProcessingResultORM, JobORM, DocumentORM)
+                    .join(JobORM, ProcessingResultORM.job_id == JobORM.id)
+                    .join(DocumentORM, JobORM.document_id == DocumentORM.id)
+                    .where(
+                        JobORM.id.in_(job_ids),
+                        ProcessingResultORM.validation_passed.is_(True),
+                        ProcessingResultORM.output_path.is_not(None),
+                    )
+                )
+                .all()
+            )
+
+            with zipfile.ZipFile(
+                target_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6
+            ) as zf:
+                for res, job, doc in rows:
+                    if not res.output_path:
+                        continue
+                    candidate = Path(res.output_path).resolve()
+                    if (
+                        not candidate.is_relative_to(self.storage.processed_dir)
+                        or not candidate.is_file()
+                    ):
+                        continue
+
+                    arc_name = candidate.name
+                    if arc_name in used_names:
+                        arc_name = f"{candidate.stem}_{job.id[:6]}{candidate.suffix}"
+                    used_names.add(arc_name)
+
+                    zf.write(candidate, arcname=arc_name)
+                    manifest_items.append(
+                        {
+                            "archive_entry": arc_name,
+                            "job_id": job.id,
+                            "original_filename": doc.filename,
+                            "detected_format": doc.detected_format,
+                            "original_size": doc.original_size,
+                            "final_size": res.final_size,
+                            "saved_bytes": res.saved_bytes,
+                            "reduction_pct": res.reduction_pct,
+                            "sha256_original": doc.sha256_original,
+                            "sha256_output": res.sha256_output,
+                            "technique": job.technique,
+                            "validation_passed": res.validation_passed,
+                        }
+                    )
+
+                if manifest_items:
+                    manifest_payload = {
+                        "generated_at_utc": datetime.now(UTC).isoformat(),
+                        "total_files": len(manifest_items),
+                        "total_original_bytes": sum(i["original_size"] for i in manifest_items),
+                        "total_final_bytes": sum(i["final_size"] for i in manifest_items),
+                        "total_saved_bytes": sum(i["saved_bytes"] for i in manifest_items),
+                        "files": manifest_items,
+                    }
+                    zf.writestr(
+                        "manifest_integridad.json",
+                        json_fast.dumps_bytes(manifest_payload, indent=True),
+                    )
+
+        return len(manifest_items)
 
     def _get_document_path(self, document_id: str) -> Path:
         with self.db.session_scope() as session:

@@ -99,6 +99,31 @@ export const apiClient = {
   getDownloadUrl: (jobId: string) =>
     `/api/results/${encodeURIComponent(jobId)}/download`,
 
+  getBatchStreamUrl: (batchId: string) =>
+    `/api/batches/${encodeURIComponent(batchId)}/stream`,
+
+  getBatchDownloadZipUrl: (batchId: string) =>
+    `/api/batches/${encodeURIComponent(batchId)}/download-zip`,
+
+  downloadResultsZip: async (jobIds: string[]): Promise<Blob> => {
+    const response = await fetch("/api/results/download-zip", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ job_ids: jobIds }),
+    });
+    if (!response.ok) {
+      let detail = `Error HTTP ${response.status}`;
+      try {
+        const body = (await response.json()) as { detail?: string };
+        if (body.detail) detail = body.detail;
+      } catch {
+        // ignore
+      }
+      throw new Error(detail);
+    }
+    return response.blob();
+  },
+
   getAuditExportUrl: (format: "csv" | "json", filters?: {
     actor?: string;
     detected_format?: string;

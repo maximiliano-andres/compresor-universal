@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
 
 from app.api.service import CompressorService
 from app.compression.audio.adapter import AudioCompressorAdapter
@@ -19,8 +23,18 @@ from app.core.config import Settings
 from app.core.logging import configure_logging, get_logger
 from app.detection.signatures import FORMAT_CATALOG
 from app.reporting.exporter import export_audit_to_csv, export_audit_to_json
+from app.security.rate_limit import SlidingWindowRateLimiter
 
 logger = get_logger(__name__)
+
+_CSP_HEADER = (
+    "default-src 'self'; "
+    "img-src 'self' data:; "
+    "style-src 'self' 'unsafe-inline'; "
+    "script-src 'self'; "
+    "connect-src 'self'; "
+    "frame-ancestors 'none'"
+)
 
 
 class ProcessRequestBody(BaseModel):
@@ -32,6 +46,12 @@ class ProcessRequestBody(BaseModel):
     actor: str = "local_user"
 
 
+class BulkDownloadRequestBody(BaseModel):
+    """Lista de job_ids validados para descargar en un único archivo ZIP."""
+
+    job_ids: list[str] = Field(min_length=1, max_length=5000)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Construye la aplicación FastAPI con su servicio y frontend estático."""
     cfg = settings or Settings()
@@ -41,13 +61,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         log_dir=cfg.resolved_logs_dir,
     )
     service = CompressorService(cfg)
+    upload_limiter = SlidingWindowRateLimiter(
+        max_requests=cfg.upload_rate_limit_per_minute, window_seconds=60.0
+    )
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            service.queue.shutdown()
 
     api = FastAPI(
         title=cfg.app_name,
-        version="0.6.0",
+        version="0.9.0",
         description="API empresarial local de compresión documental con validación de integridad.",
+        lifespan=lifespan,
     )
     api.state.service = service
+
+    @api.middleware("http")
+    async def add_security_headers(request: Request, call_next: Any) -> Response:
+        response: Response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("Content-Security-Policy", _CSP_HEADER)
+        return response
 
     @api.get("/api/health")
     def health() -> dict[str, str]:
@@ -112,9 +152,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @api.post("/api/files/upload")
     async def upload_files(
+        request: Request,
         files: list[UploadFile] = File(...),  # noqa: B008
         actor: str = Query(default="local_user"),
     ) -> dict[str, Any]:
+        client_host = request.client.host if request.client else "local"
+        if not upload_limiter.allow(client_host):
+            logger.warning(
+                "api_upload_rate_limited",
+                module_folder="app/api",
+                client_host=client_host,
+                limit_per_minute=cfg.upload_rate_limit_per_minute,
+            )
+            raise HTTPException(
+                status_code=429,
+                detail="Límite de cargas por minuto excedido. Intenta nuevamente en breve.",
+            )
         registered: list[dict[str, Any]] = []
         errors: list[dict[str, str]] = []
 
@@ -210,9 +263,51 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail=f"Lote no encontrado: {batch_id}")
         return {"batch_id": batch_id, "cancelled": True}
 
+    @api.get("/api/batches/{batch_id}/stream")
+    async def stream_batch_progress(batch_id: str) -> StreamingResponse:
+        """Transmite el progreso real de un lote vía Server-Sent Events (SSE)."""
+        try:
+            service.queue.get_batch_progress(batch_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        terminal = {"completed", "completed_with_errors", "failed", "cancelled"}
+
+        async def _event_generator() -> AsyncIterator[str]:
+            while True:
+                progress = service.queue.get_batch_progress(batch_id)
+                yield f"data: {json_fast.dumps_str(progress)}\n\n"
+                if progress["status"] in terminal:
+                    break
+                await asyncio.sleep(0.35)
+
+        return StreamingResponse(
+            _event_generator(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @api.get("/api/batches/{batch_id}/download-zip")
+    def download_batch_zip(batch_id: str) -> FileResponse:
+        job_ids = service.get_batch_downloadable_job_ids(batch_id)
+        if not job_ids:
+            raise HTTPException(
+                status_code=404,
+                detail="No hay archivos validados descargables en este lote.",
+            )
+        return _build_zip_file_response(service, job_ids, f"lote_{batch_id[:8]}.zip")
+
     @api.get("/api/results")
     def list_results(limit: int = Query(default=200, ge=1, le=2000)) -> list[dict[str, Any]]:
         return service.list_results(limit=limit)
+
+    @api.post("/api/results/download-zip")
+    def download_results_zip(body: BulkDownloadRequestBody) -> FileResponse:
+        return _build_zip_file_response(
+            service,
+            body.job_ids,
+            f"resultados_optimizados_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip",
+        )
 
     @api.get("/api/results/{job_id}/download")
     def download_result(job_id: str) -> FileResponse:
@@ -275,6 +370,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         api.mount("/", StaticFiles(directory=str(static_dir), html=True), name="frontend")
 
     return api
+
+
+def _build_zip_file_response(
+    service: CompressorService,
+    job_ids: list[str],
+    download_name: str,
+) -> FileResponse:
+    service.storage.staging_dir.mkdir(parents=True, exist_ok=True)
+    tmp_zip = (service.storage.staging_dir / f"export_{uuid4().hex[:10]}.zip").resolve()
+    count = service.create_results_zip(job_ids, target_zip=tmp_zip)
+    if count == 0:
+        tmp_zip.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=404,
+            detail="Ninguno de los resultados seleccionados está aprobado para descarga.",
+        )
+    return FileResponse(
+        path=str(tmp_zip),
+        filename=download_name,
+        media_type="application/zip",
+        background=BackgroundTask(tmp_zip.unlink, missing_ok=True),
+    )
 
 
 app = create_app()

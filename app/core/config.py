@@ -57,6 +57,7 @@ class Settings(BaseSettings):
     max_workers: int = Field(default_factory=_default_max_workers, ge=1, le=64)
     max_ram_per_worker_mb: int = Field(default=512, ge=64)
     job_timeout_seconds: int = Field(default=300, ge=5)
+    upload_rate_limit_per_minute: int = Field(default=120, ge=1)
 
     # Políticas de compresión por defecto
     allow_lossy_by_default: bool = Field(default=False)

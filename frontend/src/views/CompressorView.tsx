@@ -14,7 +14,7 @@ import {
 import { Badge, toneForStatus } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { ComparisonBar } from "../components/ui/ComparisonBar";
-import { IconCompress, IconRefresh } from "../components/ui/Icons";
+import { IconCompress, IconDownload, IconRefresh } from "../components/ui/Icons";
 import { Modal } from "../components/ui/Modal";
 
 interface CompressorViewProps {
@@ -72,43 +72,72 @@ export function CompressorView({
     });
   }, [selectableDocs]);
 
-  // Polling real del lote asíncrono en /api/batches/{batch_id}
+  // Streaming SSE en vivo con fallback automático a polling HTTP
   useEffect(() => {
     if (!activeBatchId) return;
     let cancelled = false;
+    let pollInterval: number | null = null;
+    const terminal = new Set([
+      "completed",
+      "completed_with_errors",
+      "failed",
+      "cancelled",
+    ]);
 
-    const poll = async () => {
-      try {
-        const progress = await apiClient.getBatchProgress(activeBatchId);
-        if (cancelled) return;
-        setBatchProgress(progress);
-
-        const terminal = new Set([
-          "completed",
-          "completed_with_errors",
-          "failed",
-          "cancelled",
-        ]);
-        if (terminal.has(progress.status)) {
-          setActiveBatchId(null);
-          await onBatchCompleted();
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setBatchError(err instanceof Error ? err.message : "Error consultando el lote.");
-          setActiveBatchId(null);
-        }
+    const handleProgress = (progress: BatchProgress) => {
+      if (cancelled) return;
+      setBatchProgress(progress);
+      if (terminal.has(progress.status)) {
+        setActiveBatchId(null);
+        void onBatchCompleted();
       }
     };
 
-    void poll();
-    const interval = window.setInterval(() => {
+    const startPollingFallback = () => {
+      if (pollInterval !== null || cancelled) return;
+      const poll = async () => {
+        try {
+          const progress = await apiClient.getBatchProgress(activeBatchId);
+          handleProgress(progress);
+        } catch (err) {
+          if (!cancelled) {
+            setBatchError(err instanceof Error ? err.message : "Error consultando el lote.");
+            setActiveBatchId(null);
+          }
+        }
+      };
       void poll();
-    }, 700);
+      pollInterval = window.setInterval(() => {
+        void poll();
+      }, 700);
+    };
+
+    let eventSource: EventSource | null = null;
+    if (typeof EventSource !== "undefined") {
+      eventSource = new EventSource(apiClient.getBatchStreamUrl(activeBatchId));
+      eventSource.onmessage = (event) => {
+        try {
+          const parsed = JSON.parse(event.data) as BatchProgress;
+          handleProgress(parsed);
+          if (terminal.has(parsed.status)) {
+            eventSource?.close();
+          }
+        } catch {
+          // ignore malformed event
+        }
+      };
+      eventSource.onerror = () => {
+        eventSource?.close();
+        startPollingFallback();
+      };
+    } else {
+      startPollingFallback();
+    }
 
     return () => {
       cancelled = true;
-      window.clearInterval(interval);
+      eventSource?.close();
+      if (pollInterval !== null) window.clearInterval(pollInterval);
     };
   }, [activeBatchId, onBatchCompleted]);
 
@@ -456,9 +485,21 @@ export function CompressorView({
                   Cancelar lote
                 </Button>
               ) : (
-                <Button variant="primary" size="sm" onClick={onGoToResults}>
-                  Ver resultados validados
-                </Button>
+                <>
+                  {batchProgress && (batchProgress.counts.completed ?? 0) > 0 && (
+                    <a
+                      className="btn btn-secondary btn-sm"
+                      href={apiClient.getBatchDownloadZipUrl(batchProgress.batch_id)}
+                      download
+                    >
+                      <IconDownload />
+                      <span>Descargar lote (.zip)</span>
+                    </a>
+                  )}
+                  <Button variant="primary" size="sm" onClick={onGoToResults}>
+                    Ver resultados validados
+                  </Button>
+                </>
               )}
             </div>
           </div>
