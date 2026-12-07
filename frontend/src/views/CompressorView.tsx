@@ -19,6 +19,7 @@ import { Modal } from "../components/ui/Modal";
 
 interface CompressorViewProps {
   documents: RegisteredDocument[];
+  preselectedIds?: string[];
   preferences: SessionPreferences;
   onUpdatePreferences: (next: SessionPreferences) => void;
   onDocumentsChanged: () => Promise<void>;
@@ -28,6 +29,7 @@ interface CompressorViewProps {
 
 export function CompressorView({
   documents,
+  preselectedIds,
   preferences,
   onUpdatePreferences,
   onDocumentsChanged,
@@ -59,6 +61,16 @@ export function CompressorView({
     () => documents.filter((d) => d.lossless_supported),
     [documents],
   );
+
+  // Sincronizar preselección desde inicio rápido del Dashboard
+  useEffect(() => {
+    if (!preselectedIds || preselectedIds.length === 0) return;
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const id of preselectedIds) next.add(id);
+      return next;
+    });
+  }, [preselectedIds]);
 
   // Mantener selección limpia si cambia la lista de documentos
   useEffect(() => {
@@ -741,6 +753,69 @@ export function CompressorView({
           </table>
         </div>
       </section>
+
+      {/* Barra de Acción Sticky (Ley de Fitts: acción principal grande y de 1 clic) */}
+      {(selectedIds.size > 0 || (batchProgress && !activeBatchId)) && (
+        <div className="action-dock" role="region" aria-label="Barra de acción rápida">
+          {batchProgress && !activeBatchId && (batchProgress.counts.completed ?? 0) > 0 ? (
+            <>
+              <div className="action-dock-meta">
+                <span className="action-dock-title">
+                  Lote validado: {batchProgress.counts.completed} archivo(s) listos
+                </span>
+                <span className="action-dock-sub">
+                  Incluye manifiesto SHA-256 de integridad dentro del archivo ZIP.
+                </span>
+              </div>
+              <div className="toolbar">
+                <a
+                  className="btn btn-primary btn-lg"
+                  href={apiClient.getBatchDownloadZipUrl(batchProgress.batch_id)}
+                  download
+                >
+                  <IconDownload />
+                  <span>Descargar lote validado (.zip)</span>
+                </a>
+                <Button variant="secondary" onClick={onGoToResults}>
+                  Ver tabla de resultados
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="action-dock-meta">
+                <span className="action-dock-title">
+                  {selectedIds.size} documento(s) listo(s) ·{" "}
+                  <span className="mono">{formatBytes(selectionSummary.totalOrig)}</span>
+                </span>
+                <span className="action-dock-sub">
+                  Modo {preferences.allowLossy ? "Lossy autorizado" : "Lossless estricto"} ·
+                  Originales protegidos
+                </span>
+              </div>
+              <div className="toolbar">
+                <Button
+                  variant="secondary"
+                  disabled={simulatingBulk || Boolean(activeBatchId)}
+                  onClick={() => void handleSimulateSelected()}
+                >
+                  <IconRefresh />
+                  <span>{simulatingBulk ? "Simulando..." : "Simular ahorro (Modo 2)"}</span>
+                </Button>
+                <Button
+                  variant="primary"
+                  className="btn-lg"
+                  disabled={Boolean(activeBatchId)}
+                  onClick={() => void handleStartCompression()}
+                >
+                  <IconCompress />
+                  <span>Optimizar y Validar ({selectedIds.size})</span>
+                </Button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
 
       {/* Modal de prevención de errores para Lossy */}
       <Modal

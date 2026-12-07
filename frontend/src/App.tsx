@@ -10,6 +10,7 @@ import type {
 } from "./types/api";
 import { CompressorView } from "./views/CompressorView";
 import { DashboardView } from "./views/DashboardView";
+import { DocsAndLogsView } from "./views/DocsAndLogsView";
 import { HistoryView } from "./views/HistoryView";
 import { ResultsView } from "./views/ResultsView";
 import { SettingsView } from "./views/SettingsView";
@@ -25,6 +26,7 @@ export function App() {
 
   const [loadingDashboard, setLoadingDashboard] = useState(false);
   const [loadingResults, setLoadingResults] = useState(false);
+  const [preselectedIds, setPreselectedIds] = useState<string[]>([]);
 
   const [preferences, setPreferences] = useState<SessionPreferences>({
     actor: "local_user",
@@ -83,6 +85,21 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [refreshDashboard, refreshDocuments, refreshResults]);
 
+  const handleQuickUploadFromDashboard = useCallback(
+    async (fileList: FileList) => {
+      const files = Array.from(fileList);
+      if (files.length === 0) return;
+      const res = await apiClient.uploadFiles(files, preferences.actor);
+      const selectable = res.registered
+        .filter((d) => d.lossless_supported)
+        .map((d) => d.document_id);
+      await Promise.all([refreshDocuments(), refreshDashboard()]);
+      setPreselectedIds(selectable);
+      setActiveRoute("compressor");
+    },
+    [preferences.actor, refreshDocuments, refreshDashboard],
+  );
+
   const handleNavigate = (route: NavRoute) => {
     setActiveRoute(route);
     if (route === "dashboard") void refreshDashboard();
@@ -114,13 +131,16 @@ export function App() {
               summary={dashboard}
               loading={loadingDashboard}
               onRefresh={() => void refreshDashboard()}
+              onQuickUpload={handleQuickUploadFromDashboard}
               onGoToCompressor={() => handleNavigate("compressor")}
+              onGoToDocs={() => handleNavigate("docs")}
             />
           )}
 
           {activeRoute === "compressor" && (
             <CompressorView
               documents={documents}
+              preselectedIds={preselectedIds}
               preferences={preferences}
               onUpdatePreferences={setPreferences}
               onDocumentsChanged={async () => {
@@ -140,6 +160,8 @@ export function App() {
           )}
 
           {activeRoute === "history" && <HistoryView />}
+
+          {activeRoute === "docs" && <DocsAndLogsView />}
 
           {activeRoute === "settings" && (
             <SettingsView preferences={preferences} onUpdatePreferences={setPreferences} />

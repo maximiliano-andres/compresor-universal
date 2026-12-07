@@ -11,24 +11,28 @@ interface TopbarProps {
 
 const ROUTE_META: Record<NavRoute, { title: string; subtitle: string }> = {
   dashboard: {
-    title: "Dashboard Ejecutivo",
-    subtitle: "Métricas reales de almacenamiento, integridad y actividad reciente",
+    title: "Centro de Control y Seguridad",
+    subtitle: "Balance real de almacenamiento, controles verificados y registro de operaciones",
   },
   compressor: {
     title: "Compresor de Documentos",
-    subtitle: "Detección por Magic Bytes, estimación previa y procesamiento validado",
+    subtitle: "Flujo rápido: arrastra, optimiza con validación SHA-256 y descarga en ZIP",
   },
   results: {
-    title: "Resultados Validados",
-    subtitle: "Comparativa real Antes vs Después, hashes SHA-256 y descarga segura",
+    title: "Resultados Validados y Paquetes ZIP",
+    subtitle: "Comparativa Antes vs Después, huellas SHA-256 y descarga individual o masiva",
   },
   history: {
-    title: "Historial y Auditoría",
-    subtitle: "Trazabilidad inmutable de operaciones, filtros y exportación",
+    title: "Registro Inmutable de Auditoría",
+    subtitle: "Trazabilidad completa de operaciones, filtros y exportación CSV/JSON",
+  },
+  docs: {
+    title: "Guía, Seguridad y Logs en Vivo",
+    subtitle: "Documentación operativa integrada, controles de integridad y diagnóstico en tiempo real",
   },
   settings: {
-    title: "Configuración y Capacidades",
-    subtitle: "Políticas de sesión, matriz de formatos y seguridad del motor local",
+    title: "Configuración y Matriz de Formatos",
+    subtitle: "Políticas de sesión, capacidades reales del motor y seguridad local",
   },
 };
 

@@ -3,6 +3,7 @@ import type {
   BatchProgress,
   BatchSubmitResponse,
   DashboardSummary,
+  DiagnosticLogsResponse,
   FormatsResponse,
   ProcessingResultItem,
   RegisteredDocument,
@@ -95,6 +96,9 @@ export const apiClient = {
   },
 
   getFormats: () => requestJson<FormatsResponse>("/api/formats"),
+
+  getLogs: (source: "all" | "errors" = "errors", limit = 150) =>
+    requestJson<DiagnosticLogsResponse>(`/api/logs?source=${source}&limit=${limit}`),
 
   getDownloadUrl: (jobId: string) =>
     `/api/results/${encodeURIComponent(jobId)}/download`,

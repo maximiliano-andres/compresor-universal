@@ -1,5 +1,6 @@
 import type { HostTelemetry } from "../../types/api";
 import {
+  IconBook,
   IconCompress,
   IconDashboard,
   IconHistory,
@@ -7,7 +8,7 @@ import {
   IconSettings,
 } from "../ui/Icons";
 
-export type NavRoute = "dashboard" | "compressor" | "results" | "history" | "settings";
+export type NavRoute = "dashboard" | "compressor" | "results" | "history" | "docs" | "settings";
 
 interface SidebarProps {
   activeRoute: NavRoute;
@@ -18,10 +19,11 @@ interface SidebarProps {
 }
 
 const NAV_ITEMS: Array<{ id: NavRoute; label: string; icon: typeof IconDashboard }> = [
-  { id: "dashboard", label: "Dashboard", icon: IconDashboard },
+  { id: "dashboard", label: "Centro de Control", icon: IconDashboard },
   { id: "compressor", label: "Compresor", icon: IconCompress },
-  { id: "results", label: "Resultados", icon: IconResults },
-  { id: "history", label: "Historial y Auditoría", icon: IconHistory },
+  { id: "results", label: "Resultados y ZIP", icon: IconResults },
+  { id: "history", label: "Registro de Auditoría", icon: IconHistory },
+  { id: "docs", label: "Guía, Seguridad y Logs", icon: IconBook },
   { id: "settings", label: "Configuración", icon: IconSettings },
 ];
 

@@ -576,6 +576,154 @@
   word-break: break-all;
 }
 
+/* Fintech Trust Strip (indicadores de seguridad y control verificables) */
+.trust-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: var(--space-3);
+}
+
+.trust-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 12px 14px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-success);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-xs);
+}
+
+.trust-item-title {
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.trust-item-sub {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+/* Barra de Acción Sticky (Ley de Fitts: objetivo grande y siempre al alcance) */
+.action-dock {
+  position: sticky;
+  bottom: var(--space-4);
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  padding: 14px 20px;
+  background: var(--color-navy);
+  color: #f8fafc;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.action-dock-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.action-dock-title {
+  font-size: var(--text-base);
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.action-dock-sub {
+  font-size: var(--text-xs);
+  color: #cbd5e1;
+}
+
+.btn-lg {
+  min-height: 44px;
+  padding: 0 22px;
+  font-size: var(--text-base);
+}
+
+/* Dropzone compacta en Dashboard (0 clics de navegación) */
+.quick-dropzone {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  padding: 18px 22px;
+  background: var(--color-surface);
+  border: 2px dashed var(--color-primary-border);
+  border-radius: var(--radius-lg);
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.quick-dropzone.dragover {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+
+/* Tabs internos para Documentación y Logs */
+.tabs-bar {
+  display: flex;
+  gap: var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+  padding: 0 var(--space-5);
+  background: var(--color-bg);
+  flex-wrap: wrap;
+}
+
+.tab-btn {
+  border: none;
+  background: transparent;
+  padding: 12px 14px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text-muted);
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  transition: color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.tab-btn:hover {
+  color: var(--color-text);
+}
+
+.tab-btn.active {
+  color: var(--color-primary);
+  border-bottom-color: var(--color-primary);
+}
+
+.docs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--space-4);
+}
+
+.doc-card {
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.doc-card h3 {
+  font-size: var(--text-base);
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.doc-card p {
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+}
+
 /* Responsive Breakpoints (Tablets, Móviles, QHD/4K) */
 @media (max-width: 1120px) {
   .dashboard-split {

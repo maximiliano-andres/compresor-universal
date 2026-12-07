@@ -15,7 +15,7 @@ Aplicación de escritorio web local pensada para equipos de Finanzas, Recursos H
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/Pruebas-74%20passed%20(84%25%20cov)-16A34A?style=flat-square" alt="74 pruebas aprobadas" />
+  <img src="https://img.shields.io/badge/Pruebas-78%20passed%20(84%25%20cov)-16A34A?style=flat-square" alt="78 pruebas aprobadas" />
   <img src="https://img.shields.io/badge/Formatos%20clasificados-60-2563EB?style=flat-square" alt="60 formatos" />
   <img src="https://img.shields.io/badge/Base%20de%20datos-SQLite%20WAL%20%7C%20PostgreSQL-475569?style=flat-square" alt="SQLite y PostgreSQL" />
   <img src="https://img.shields.io/badge/Vulnerabilidades-0%20CVE-16A34A?style=flat-square" alt="0 CVE" />
@@ -46,7 +46,7 @@ Aplicación de escritorio web local pensada para equipos de Finanzas, Recursos H
 | **La solución** | Una aplicación 100% local que identifica el formato real de cada archivo, estima cuánto puede reducirse antes de procesarlo, lo optimiza sin pérdida por defecto y verifica con motores independientes que el resultado abra intacto. |
 | **Para quién** | Equipos de **Finanzas y contabilidad**, **Recursos Humanos**, **Arquitectura e ingeniería**, **Administración** y **Gestión Documental** (en macOS y Windows). |
 | **Seguridad** | Ningún documento sale del equipo. Protege los archivos originales en una carpeta separada, bloquea archivos cifrados, firmados digitalmente, ejecutables disfrazados, ZIP Bombs y ataques XML (XXE). |
-| **Alcance** | Clasifica **60 formatos** documentales, procesa lotes en paralelo, registra auditoría inmutable exportable (CSV/JSON) y ofrece una interfaz web local moderna construida en React. |
+| **Alcance** | Clasifica **60 formatos** documentales, procesa lotes en paralelo con descarga masiva en `.zip` + manifiesto SHA-256, ofrece visor de logs en vivo, auditoría exportable (CSV/JSON) y soporte Docker + PostgreSQL. |
 
 > [!IMPORTANT]
 > **Modalidad de uso: herramienta de uso individual / estación local.**  
@@ -89,8 +89,8 @@ Las capturas de pantalla de la interfaz React (`docs/screenshots/`) aún no han 
 | 📊 | **Estimación antes de comprimir** | Permite simular la compresión en una copia temporal para ver cuánto espacio ahorrará un lote de facturas PDF o planos PNG antes de procesarlo. |
 | 🛡️ | **Compresión sin pérdida por defecto** | Reduce el peso de PDFs, contratos DOCX, presentaciones PPTX, imágenes PNG/JPG/TIFF y paquetes ZIP sin perder calidad ni alterar el archivo original. |
 | ✅ | **Verificación automática de integridad** | Comprueba que cada archivo optimizado se pueda abrir correctamente y conserve sus páginas, hojas, diapositivas o píxeles antes de habilitar su descarga. |
-| ⚡ | **Procesamiento masivo con cancelación** | Procesa carpetas completas en segundo plano mostrando el estado de cada documento y permitiendo cancelar el lote en cualquier momento sin dañar nada. |
-| 📜 | **Historial y reportes de auditoría** | Guarda un registro permanente con fecha, usuario, técnica aplicada y huellas digitales (SHA-256), con búsqueda, filtros y exportación a CSV o JSON. |
+| ⚡ | **Procesamiento masivo y descarga en ZIP** | Procesa carpetas completas en segundo plano en tiempo real (SSE), permite cancelar el lote sin dañar nada y descargar todos los resultados validados en un solo `.zip` con manifiesto SHA-256. |
+| 📜 | **Auditoría y visor de logs en vivo** | Guarda un registro permanente exportable (CSV/JSON) y ofrece una vista integrada de **Guía, Seguridad y Logs** que explica en español por qué cada archivo salió bien, se omitió o se bloqueó. |
 
 ### Para el perfil técnico
 
@@ -98,9 +98,9 @@ Las capturas de pantalla de la interfaz React (`docs/screenshots/`) aún no han 
 |---|---|---|
 | 🧬 | **File Detection Engine** | Lectura acotada de cabeceras y *tail* por bloques (`Magic Bytes`), inspección interna de contenedores ZIP/OOXML/ODF, OLE2/CFBF, RIFF, ISO BMFF, PDF, PKCS#12 y texto estructurado. |
 | 📐 | **File Analysis & 3-Mode Estimator** | Entropía de Shannon muestreada, detección de duplicados por CRC32 y 3 modos: rápido estructural (devuelve `UNKNOWN` si no hay certeza), simulación en `staging_temp/` y medición definitiva. |
-| ⚙️ | **Compression Engine modular** | Registro de adaptadores independientes: `pikepdf` (`qpdf` C++), `pyoxipng` (Rust), `mozjpeg-lossless-optimization` (C), `orjson` (Rust), `zstandard` (C), `Pillow`, `defusedxml` y `ffmpeg` aislado opcional. |
-| 🔒 | **Integrity Validator + Publicación atómica** | Doble parser PDF (`pikepdf` + `pypdf` + texto), `python-calamine` (Rust) para XLSX/XLSM, comparación píxel a píxel en imágenes lossless, `testzip()` en ZIP/Office y publicación atómica (`os.replace`). |
-| 🧵 | **Processing Queue asíncrona** | Orquestador `asyncio` + `ProcessPoolExecutor` (`spawn` multiplataforma), deduplicación por `idempotency_key`, timeouts, cancelación segura y recuperación automática de tareas interrumpidas al arranque. |
+| ⚙️ | **Compression Engine modular** | Registro de adaptadores independientes: `pikepdf` (`qpdf` C++ + MozJPEG lossless para XObjects JPEG en PDF), `pyoxipng` (Rust), `mozjpeg-lossless-optimization` (C), `orjson` (Rust), `zstandard` (C), `Pillow`, `defusedxml` y `ffmpeg` aislado opcional. |
+| 🔒 | **Integrity Validator + ZIP con manifiesto** | Doble parser PDF (`pikepdf` + `pypdf` + texto), `python-calamine` (Rust) para XLSX/XLSM, comparación píxel a píxel en imágenes lossless, publicación atómica (`os.replace`) y empaquetado `.zip` con `manifest_integridad.json`. |
+| 🧵 | **Processing Queue + SSE** | Orquestador `asyncio` + pool persistente `ProcessPoolExecutor` (`spawn`, `max_tasks_per_child=50`), deduplicación por `idempotency_key`, progreso en vivo vía SSE (`/stream`), cancelación y recuperación al arranque. |
 | 🩺 | **Logging de diagnóstico estructurado** | `structlog` con rotación en `data/logs/compressor.log` y `data/logs/errors.log`, campos `resultado`, `resumen` y `ubicacion` (`carpeta/archivo.py:línea`) y consulta vía `GET /api/logs`. |
 
 ---
@@ -111,14 +111,14 @@ Las capturas de pantalla de la interfaz React (`docs/screenshots/`) aún no han 
 
 | Capa | Tecnología | Uso en el proyecto |
 |---|---|---|
-| **Backend API** | Python `3.11+` · FastAPI `0.165.2` · Uvicorn `0.55.0` | API REST local (15 endpoints), carga por streaming y servicio de estáticos React. |
+| **Backend API** | Python `3.11+` · FastAPI `0.165.2` · Uvicorn `0.55.0` | API REST local (18 endpoints incluyendo SSE y descarga `.zip`), headers de seguridad y rate limiting. |
 | **Contratos y Config** | Pydantic `2.14.4` (`pydantic-core` Rust) · `pydantic-settings` | Contratos inmutables entre módulos y configuración validada `COMPRESOR_*`. |
 | **Motores Rust** | `orjson` `3.13.0` · `pyoxipng` `9.1.1` · `python-calamine` `0.10.0` | Parseo/minificación JSON, compresión PNG lossless y validación semántica rápida de XLSX/XLSM. |
 | **Motores C/C++** | `pikepdf` `10.18.4` · `mozjpeg-lossless-optimization` `1.3.3` · `Pillow` `13.0.0` · `zstandard` `0.26.0` | Compresión lossless de PDF, JPEG (tablas Huffman), TIFF/GIF/WebP y flujos Zstd. |
 | **Validación y Seguridad** | `pypdf` `7.3.0` · `python-docx` · `python-pptx` · `defusedxml` `0.7.1` | Doble verificación documental y protección contra XML XXE / Billion Laughs. |
 | **Persistencia** | SQLAlchemy `2.1.10` · Alembic `1.20.1` · SQLite (WAL) / PostgreSQL | 8 tablas relacionales (lotes, documentos, análisis, estimaciones, jobs, resultados, métricas y auditoría). |
 | **Observabilidad** | `structlog` `25.5.0` · `psutil` `7.2.2` | Telemetría viva de CPU/RAM y logs rotativos en `data/logs/`. |
-| **Frontend** | React `19` · TypeScript `5.7` · Vite `6` · CSS nativo | Interfaz Enterprise Professional (tokens CSS, SVG nativos, 0 librerías UI pesadas, 82 KB gzip). |
+| **Frontend** | React `19` · TypeScript `5.7` · Vite `6` · CSS nativo | Interfaz Fintech UI orientada a mínimos clics (Ley de Fitts), documentación integrada y visor de logs (86 KB gzip). |
 
 ### Competencias técnicas que demuestra
 
@@ -126,7 +126,7 @@ Las capturas de pantalla de la interfaz React (`docs/screenshots/`) aún no han 
 - **Seguridad defensiva aplicada:** validación contra Path Traversal (POSIX y Windows), escape por symlinks, defensa anti-ZIP-Bomb antes de extraer, bloqueo de ejecutables disfrazados (`MZ`/`ELF`/`Mach-O`), `defusedxml` contra XXE y subprocesos externos sin `shell=True`.
 - **Rendimiento pragmático con motores Rust y C/C++:** combinación de `orjson`, `pyoxipng`, `python-calamine`, `pikepdf` y `mozjpeg` con lectura por streaming y `ProcessPoolExecutor` (`spawn`) acotado en memoria (pico medido: **140 MB RSS**).
 - **UX/UI empresarial y accesibilidad:** interfaz React con Design Tokens, leyes UX aplicadas (stepper en 3 etapas, opciones avanzadas desplegables, modal de confirmación para Lossy), contraste WCAG 2.2 AA, teclado (`ESC`, `:focus-visible`) y diseño responsive de móvil a 4K.
-- **Ingeniería de software verificable:** tipado estático `mypy --strict` (0 errores en 57 archivos), linting `ruff` (0 advertencias), **74 pruebas automatizadas** (84% de cobertura), benchmarks reproducibles y **0 CVEs** (`pip-audit` y `npm audit`).
+- **Ingeniería de software verificable:** tipado estático `mypy --strict` (0 errores en 58 archivos), linting `ruff` (0 advertencias), **78 pruebas automatizadas** (84% de cobertura), benchmarks reproducibles, Docker Compose y **0 CVEs** (`pip-audit` y `npm audit`).
 
 ---
 
@@ -139,10 +139,10 @@ flowchart LR
     U(["👤 Usuario local"]) --> FE
 
     subgraph FE["Frontend React 19 (127.0.0.1:8000)"]
-        UI["Dashboard · Compresor · Resultados · Historial · Configuración"]
+        UI["Centro de Control · Compresor · Resultados/ZIP · Auditoría · Guía y Logs"]
     end
 
-    FE -->|"REST JSON / Multipart"| API
+    FE -->|"REST JSON / SSE / Multipart"| API
 
     subgraph BE["Backend FastAPI + Pipeline"]
         API["API REST (main.py)"] --> SVC["CompressorService"]
@@ -195,12 +195,12 @@ sequenceDiagram
     participant V as IntegrityValidator
     participant S as StorageManager
 
-    U->>UI: Pulsa "Comprimir"
+    U->>UI: Pulsa "Optimizar y Validar"
     UI->>API: POST /api/batches/submit
     API->>Q: create_batch() (deduplica SHA-256)
     API-->>UI: 200 OK (batch_id)
-    loop Polling cada 700 ms
-        UI->>API: GET /api/batches/{batch_id}
+    loop Streaming SSE (con fallback HTTP)
+        UI->>API: GET /api/batches/{batch_id}/stream
         API-->>UI: Progreso real por archivo
     end
     Q->>W: execute_worker_task()
@@ -345,6 +345,7 @@ No es necesario crear un archivo `.env` para empezar; la aplicación funciona co
 | `COMPRESOR_MAX_RAM_PER_WORKER_MB` | ❌ | Umbral de advertencia de RAM RSS por worker (MB). | `512` |
 | `COMPRESOR_MAX_FILE_SIZE_MB` | ❌ | Límite máximo permitido por archivo (MB). | `2048` |
 | `COMPRESOR_JOB_TIMEOUT_SECONDS` | ❌ | Tiempo máximo de espera por documento (segundos). | `300` |
+| `COMPRESOR_UPLOAD_RATE_LIMIT_PER_MINUTE` | ❌ | Límite de solicitudes de carga por minuto por cliente (HTTP 429). | `120` |
 | `COMPRESOR_LOG_LEVEL` | ❌ | Nivel de detalle en logs (`DEBUG`, `INFO`, `WARNING`, `ERROR`). | `INFO` |
 | `COMPRESOR_LOG_JSON` | ❌ | Fuerza salida en consola en formato JSON. | `false` |
 
@@ -383,6 +384,18 @@ Abre en tu navegador: **`http://127.0.0.1:5173`**
 </details>
 
 <details>
+<summary><strong>Despliegue con Docker Compose (App + PostgreSQL 16)</strong></summary>
+
+```bash
+# Construye frontend React + backend Python (usuario no root) y levanta PostgreSQL 16
+docker compose up --build -d
+```
+
+Abre en tu navegador: **`http://127.0.0.1:8000`**
+
+</details>
+
+<details>
 <summary><strong>Recompilar el paquete de producción del Frontend</strong></summary>
 
 ```bash
@@ -403,23 +416,19 @@ Genera los estáticos optimizados en `frontend/dist/`, que FastAPI sirve automá
 
 ## 📖 Manual de uso
 
-### Paso 1 · Revisar el estado en el Dashboard
-Al abrir `http://127.0.0.1:8000`, verifica en la barra superior las insignias **Lossless estricto** y **Motor local activo**. Desde aquí puedes ver el ahorro acumulado y pulsar **Comprimir documentos**.
+### Paso 1 · Revisar el Centro de Control y cargar al instante
+Al abrir `http://127.0.0.1:8000`, verás la banda de controles de seguridad activos y las insignias **Lossless estricto** y **Motor local activo**. Puedes arrastrar tus archivos directamente a la zona de inicio rápido o pulsar **Cargar y optimizar** para saltar al Compresor con los archivos ya analizados y preseleccionados.
 
-### Paso 2 · Cargar archivos o carpetas
-En la vista **Compresor**, arrastra tus documentos a la zona punteada o pulsa **Seleccionar archivos** / **Seleccionar carpeta**. El sistema analiza inmediatamente el formato real de cada archivo y marca en rojo los archivos bloqueados (por ejemplo, PDFs firmados o planos DWG propietarios).
+### Paso 2 · Simular ahorro (opcional)
+Si deseas ver cuánto espacio ahorrará el lote antes de comprimirlo, pulsa **Simular ahorro (Modo 2)** en la barra inferior fija. El motor ejecutará una prueba en copia temporal sin tocar tus archivos.
 
-### Paso 3 · Simular el ahorro antes de comprimir (opcional)
-Marca las casillas de los documentos compatibles y pulsa **Simular (Modo 2)**. El motor probará la compresión sobre una copia temporal aislada y mostrará el **Tamaño estimado** y el **Ahorro est.** reales sin tocar tus archivos.
+### Paso 3 · Optimizar, validar y descargar en ZIP (1 clic)
+Pulsa el botón principal **Optimizar y Validar (N)** en la barra inferior fija (o despliega **Opciones avanzadas** si necesitas autorizar Lossy con confirmación explícita). Al terminar el lote, la misma barra inferior te muestra **Descargar lote validado (.zip)** para bajar todos los archivos aprobados junto con `manifest_integridad.json`.
 
-### Paso 4 · Comprimir y seguir el progreso
-Si necesitas ajustar metadatos o habilitar compresión con pérdida (Lossy), despliega **Opciones avanzadas** (habilitar Lossy pedirá confirmación explícita en un cuadro de diálogo). Pulsa **Comprimir (N)** para iniciar la cola en segundo plano; puedes detener el lote en cualquier momento con **Cancelar lote**.
-
-### Paso 5 · Verificar y descargar resultados
-Al finalizar, pulsa **Ver resultados validados** (o entra a **Resultados** en el menú izquierdo). Revisa el peso original vs. final, pulsa **Detalles** para inspeccionar los hashes SHA-256 y las observaciones del motor, y pulsa **Descargar** para guardar la versión optimizada.
-
-### Paso 6 · Consultar historial y exportar auditoría
-En **Historial y Auditoría**, filtra por texto, usuario, formato o estado y pulsa **Aplicar**. Usa **Exportar CSV** o **Exportar JSON** para entregar reportes a auditoría o TI.
+### Paso 4 · Revisar Resultados, Auditoría y Logs en vivo
+- En **Resultados y ZIP**, marca varios archivos y pulsa **Descargar seleccionados (N) .zip**, o pulsa **Detalles** para ver los hashes SHA-256 y observaciones exactas.
+- En **Registro de Auditoría**, filtra operaciones y usa **Exportar CSV** o **Exportar JSON**.
+- En **Guía, Seguridad y Logs**, consulta la documentación integrada y el visor en vivo de `errors.log` / `compressor.log`.
 
 ### Si ves este mensaje…
 
@@ -451,13 +460,14 @@ Todas las medidas siguientes están implementadas y probadas en el código (`app
 | **Ejecutables disfrazados y extensiones falsas** | `FileDetectionEngine` ignora la extensión como prueba, inspecciona Magic Bytes y bloquea cabeceras ejecutables (`MZ`, `ELF`, `Mach-O`). |
 | **Inyección de comandos en herramientas externas** | `SecurityGuard.run_isolated_subprocess()` ejecuta `ffmpeg` únicamente con lista de argumentos, `shell=False` y timeout estricto. |
 | **Invalidación de firmas y archivos criptográficos** | Bloqueo automático de PDFs con `/Sig`/`/ByteRange`, Office con `_xmlsignatures`, archivos cifrados y contenedores PKCS#12 (`PFX`/`P12`). |
+| **Hardening HTTP y abuso de carga** | Middleware con headers `CSP`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` y `SlidingWindowRateLimiter` (HTTP 429) en `/api/files/upload`. |
 
 ---
 
 ## 🧪 Calidad y pruebas
 
 ```bash
-# Ejecutar la suite completa (74 pruebas) con reporte de cobertura
+# Ejecutar la suite completa (78 pruebas) con reporte de cobertura
 uv run pytest --cov=app
 
 # Verificar estilo y tipado estático estricto
@@ -472,7 +482,7 @@ npm --prefix frontend audit
 PYTHONPATH=. uv run python benchmarks/run_benchmark.py
 ```
 
-La suite cuenta con **74 pruebas automatizadas** (**42** unitarias, **10** de integración end-to-end HTTP/lotes/descargas, **21** de seguridad y **1** de rendimiento) con **84% de cobertura global**, **0 errores** en `mypy --strict` (57 archivos), **0 advertencias** en `ruff` y **0 vulnerabilidades** conocidas.
+La suite cuenta con **78 pruebas automatizadas** (**42** unitarias, **13** de integración end-to-end HTTP/lotes/SSE/ZIP, **22** de seguridad y **1** de rendimiento) con **84% de cobertura global**, **0 errores** en `mypy --strict` (58 archivos), **0 advertencias** en `ruff` y **0 vulnerabilidades** conocidas.
 
 ---
 
@@ -486,6 +496,8 @@ La suite cuenta con **74 pruebas automatizadas** (**42** unitarias, **10** de in
 ├── benchmarks/         # Script reproducible de rendimiento, ahorro real y pico de RAM
 ├── migrations/         # Configuración Alembic para migraciones SQLite / PostgreSQL
 ├── docs/               # Documentación técnica de arquitectura y carpeta preparada para capturas
+├── Dockerfile          # Build multi-stage (Node + Python 3.12 con usuario no root y HEALTHCHECK)
+├── docker-compose.yml  # Despliegue local/empresarial (App FastAPI + PostgreSQL 16)
 └── pyproject.toml      # Dependencias, extras opcionales y configuración de herramientas de calidad
 ```
 
@@ -536,8 +548,7 @@ Cuando un archivo ya fue comprimido previamente (o es un WebP con pérdida en mo
 |---|---|
 | Uso individual local sin autenticación ni roles integrados. | Autenticación opcional (OAuth2 / SSO / RBAC) para despliegues departamentales multiusuario. |
 | Límites de servidor (`COMPRESOR_*`) editables solo por variables de entorno y reinicio. | Panel de administración persistente con recarga controlada de políticas de recursos. |
-| Audio y Video dependen de que `ffmpeg` esté instalado en el equipo host. | Detección guiada e instalador/paquete autocontenido (Docker / ejecutable de escritorio). |
-| Progreso de cola por polling HTTP cada 700 ms (sin ETA ni MB/s en vivo por archivo). | Canal WebSocket en tiempo real con métricas de velocidad de flujo por worker. |
+| Audio y Video dependen de que `ffmpeg` esté instalado en el equipo host o imagen. | Variante de imagen Docker con `ffmpeg` preinstalado para entornos multimedia. |
 | Sin capturas de pantalla generadas en `docs/screenshots/`. | Incorporar capturas automatizadas con Playwright sobre datos de demostración ficticios. |
 
 ---

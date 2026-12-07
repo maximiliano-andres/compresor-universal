@@ -157,3 +157,24 @@ export interface SessionPreferences {
   preserveMetadata: boolean;
   allowLossy: boolean;
 }
+
+export interface DiagnosticLogEntry {
+  timestamp?: string;
+  level?: string;
+  event?: string;
+  resultado?: string;
+  resumen?: string;
+  ubicacion?: string;
+  module_folder?: string;
+  detected_format?: string;
+  file_path?: string;
+  error?: string;
+  raw?: string;
+}
+
+export interface DiagnosticLogsResponse {
+  source: "all" | "errors";
+  log_file: string;
+  count: number;
+  entries: DiagnosticLogEntry[];
+}
