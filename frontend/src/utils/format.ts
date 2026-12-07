@@ -74,12 +74,63 @@ export function confidenceLabel(confidence: string): string {
 
 export function supportLabel(support: string): string {
   const map: Record<string, string> = {
-    supported_lossless: "Lossless nativo",
-    supported_container_only: "Contenedor",
+    supported_lossless: "Calidad original (sin pérdida)",
+    supported_container_only: "Empaquetado seguro",
     partial_optional_plugin: "Plugin opcional",
-    proprietary_readonly: "Propietario (solo lectura)",
-    crypto_protected: "Criptográfico (protegido)",
-    unsupported: "No soportado",
+    proprietary_readonly: "Formato propietario (protegido)",
+    crypto_protected: "Archivo de seguridad (protegido)",
+    unsupported: "No compatible",
   };
   return map[support] ?? support;
+}
+
+export function friendlyTechniqueLabel(technique: string | null | undefined): string {
+  if (!technique || technique === "none") return "No modificable";
+  const t = technique.toLowerCase();
+  if (t.includes("pdf")) return "Optimización PDF sin pérdida";
+  if (t.includes("ooxml") || t.includes("docx") || t.includes("xlsx") || t.includes("pptx")) {
+    return "Optimización Office (Word/Excel/PPT)";
+  }
+  if (t.includes("odf") || t.includes("odt") || t.includes("ods") || t.includes("odp")) {
+    return "Optimización LibreOffice sin pérdida";
+  }
+  if (t.includes("oxipng") || t.includes("png")) return "Optimización PNG sin pérdida";
+  if (t.includes("mozjpeg") || (t.includes("jpeg") && t.includes("lossless"))) {
+    return "Optimización foto JPG sin pérdida";
+  }
+  if (t.includes("jpeg") && t.includes("lossy")) return "Máximo ahorro foto JPG";
+  if (t.includes("webp") && t.includes("lossy")) return "Máximo ahorro imagen WebP";
+  if (t.includes("webp")) return "Optimización imagen WebP";
+  if (t.includes("tiff")) return "Optimización imagen TIFF sin pérdida";
+  if (t.includes("gif")) return "Optimización GIF sin pérdida";
+  if (t.includes("zip") || t.includes("gzip") || t.includes("zstd") || t.includes("bz2") || t.includes("xz")) {
+    return "Recompresión de archivo comprimido";
+  }
+  if (t.includes("json") || t.includes("xml") || t.includes("svg")) {
+    return "Limpieza de datos estructurados";
+  }
+  if (t.includes("glb") || t.includes("gltf") || t.includes("dxf") || t.includes("ifc")) {
+    return "Optimización plano / modelo 3D";
+  }
+  return technique;
+}
+
+export function friendlyWarningMessage(raw: string): string {
+  const lower = raw.toLowerCase();
+  if (lower.includes("webp con pérdida")) {
+    return "Esta imagen WebP ya está comprimida. Cambia al perfil 'Máximo ahorro' si deseas reducirla más.";
+  }
+  if (lower.includes("ya óptimo") || lower.includes("no redujo")) {
+    return "Este archivo ya estaba en su tamaño mínimo sin perder calidad; se conservó tu original intacto.";
+  }
+  if (lower.includes("firmado digitalmente")) {
+    return "Protegido: tiene firma electrónica y no se tocó para mantener su validez legal.";
+  }
+  if (lower.includes("cifrado")) {
+    return "Protegido con contraseña: no se puede optimizar sin desbloquearlo primero.";
+  }
+  if (lower.includes("propietario")) {
+    return "Formato cerrado propietario: protegido automáticamente para evitar daños.";
+  }
+  return raw;
 }

@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiClient } from "../api/client";
-import type { FormatsResponse, SessionPreferences } from "../types/api";
-import { supportLabel } from "../utils/format";
+import type { FormatsResponse, SessionPreferences, StorageStats } from "../types/api";
+import { formatBytes, supportLabel } from "../utils/format";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { Modal } from "../components/ui/Modal";
@@ -13,12 +13,34 @@ interface SettingsViewProps {
 
 export function SettingsView({ preferences, onUpdatePreferences }: SettingsViewProps) {
   const [formatsData, setFormatsData] = useState<FormatsResponse | null>(null);
+  const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
+  const [cleanupTarget, setCleanupTarget] = useState<"staging" | "processed" | null>(null);
+  const [cleanupMessage, setCleanupMessage] = useState<string | null>(null);
   const [searchFmt, setSearchFmt] = useState("");
   const [confirmLossyOpen, setConfirmLossyOpen] = useState(false);
 
+  const loadStorageStats = useCallback(async () => {
+    try {
+      setStorageStats(await apiClient.getStorageStats());
+    } catch {
+      setStorageStats(null);
+    }
+  }, []);
+
   useEffect(() => {
     void apiClient.getFormats().then(setFormatsData).catch(() => setFormatsData(null));
-  }, []);
+    void loadStorageStats();
+  }, [loadStorageStats]);
+
+  const handleConfirmCleanup = async () => {
+    if (!cleanupTarget) return;
+    const res = await apiClient.cleanupStorage(cleanupTarget, preferences.actor);
+    setStorageStats(res.stats);
+    setCleanupMessage(
+      `Limpieza completada: ${res.removed_files} archivo(s) eliminados (${formatBytes(res.freed_bytes)} liberados). Tus originales permanecen intactos.`,
+    );
+    setCleanupTarget(null);
+  };
 
   const filteredFormats = useMemo(() => {
     if (!formatsData) return [];
@@ -155,6 +177,63 @@ export function SettingsView({ preferences, onUpdatePreferences }: SettingsViewP
         </section>
       </div>
 
+      {/* Gestión segura de espacio en disco */}
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h2 className="panel-title">Gestión Manual de Espacio en Disco</h2>
+            <p className="panel-subtitle">
+              Limpia archivos temporales o resultados ya descargados (nunca borra tus originales)
+            </p>
+          </div>
+          <div className="toolbar">
+            <Button variant="secondary" size="sm" onClick={() => setCleanupTarget("staging")}>
+              Limpiar temporales
+            </Button>
+            <Button variant="danger" size="sm" onClick={() => setCleanupTarget("processed")}>
+              Vaciar procesados
+            </Button>
+          </div>
+        </div>
+        <div className="panel-body">
+          {cleanupMessage && (
+            <div className="alert alert-success" style={{ marginBottom: 14 }}>
+              {cleanupMessage}
+            </div>
+          )}
+          <div className="kpi-grid">
+            <div className="kpi-card" style={{ padding: 14 }}>
+              <span className="kpi-head">Originales (protegidos)</span>
+              <strong className="kpi-value" style={{ fontSize: 18 }}>
+                {formatBytes(storageStats?.originals.bytes ?? 0)}
+              </strong>
+              <span className="kpi-meta">{storageStats?.originals.files ?? 0} archivos</span>
+            </div>
+            <div className="kpi-card" style={{ padding: 14 }}>
+              <span className="kpi-head">Procesados</span>
+              <strong className="kpi-value" style={{ fontSize: 18 }}>
+                {formatBytes(storageStats?.processed.bytes ?? 0)}
+              </strong>
+              <span className="kpi-meta">{storageStats?.processed.files ?? 0} archivos</span>
+            </div>
+            <div className="kpi-card" style={{ padding: 14 }}>
+              <span className="kpi-head">Temporales (staging)</span>
+              <strong className="kpi-value" style={{ fontSize: 18 }}>
+                {formatBytes(storageStats?.staging_temp.bytes ?? 0)}
+              </strong>
+              <span className="kpi-meta">{storageStats?.staging_temp.files ?? 0} archivos</span>
+            </div>
+            <div className="kpi-card" style={{ padding: 14 }}>
+              <span className="kpi-head">Logs de diagnóstico</span>
+              <strong className="kpi-value" style={{ fontSize: 18 }}>
+                {formatBytes(storageStats?.logs.bytes ?? 0)}
+              </strong>
+              <span className="kpi-meta">{storageStats?.logs.files ?? 0} archivos</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* Matriz real de compatibilidad desde GET /api/formats */}
       <section className="panel">
         <div className="panel-header">
@@ -221,6 +300,28 @@ export function SettingsView({ preferences, onUpdatePreferences }: SettingsViewP
           </table>
         </div>
       </section>
+
+      <Modal
+        open={cleanupTarget !== null}
+        title="Confirmar limpieza manual de espacio"
+        onClose={() => setCleanupTarget(null)}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setCleanupTarget(null)}>
+              Cancelar
+            </Button>
+            <Button variant="danger" onClick={() => void handleConfirmCleanup()}>
+              Confirmar limpieza
+            </Button>
+          </>
+        }
+      >
+        <p style={{ fontSize: 14, color: "var(--color-text-secondary)" }}>
+          {cleanupTarget === "processed"
+            ? "Se eliminarán los archivos optimizados en la carpeta processed/. Tus archivos originales en originals/ permanecerán 100% intactos y la acción quedará registrada en auditoría."
+            : "Se eliminarán únicamente los archivos temporales residuales de staging_temp/."}
+        </p>
+      </Modal>
 
       <Modal
         open={confirmLossyOpen}

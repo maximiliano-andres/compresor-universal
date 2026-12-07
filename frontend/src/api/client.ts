@@ -7,6 +7,8 @@ import type {
   FormatsResponse,
   ProcessingResultItem,
   RegisteredDocument,
+  StorageCleanupResponse,
+  StorageStats,
   UploadResponse,
 } from "../types/api";
 
@@ -102,6 +104,18 @@ export const apiClient = {
 
   getDownloadUrl: (jobId: string) =>
     `/api/results/${encodeURIComponent(jobId)}/download`,
+
+  getPreviewImageUrl: (jobId: string, version: "original" | "processed") =>
+    `/api/results/${encodeURIComponent(jobId)}/preview?version=${version}`,
+
+  getStorageStats: () => requestJson<StorageStats>("/api/storage/stats"),
+
+  cleanupStorage: (target: "staging" | "processed" | "all_safe", actor: string) =>
+    requestJson<StorageCleanupResponse>("/api/storage/cleanup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ target, confirm: true, actor }),
+    }),
 
   getBatchStreamUrl: (batchId: string) =>
     `/api/batches/${encodeURIComponent(batchId)}/stream`,

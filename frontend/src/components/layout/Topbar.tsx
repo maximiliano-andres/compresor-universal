@@ -1,22 +1,50 @@
 import { Badge } from "../ui/Badge";
 import { IconMenu, IconShield } from "../ui/Icons";
-import type { NavRoute } from "./Sidebar";
+import type { NavRoute, UiMode } from "./Sidebar";
 
 interface TopbarProps {
   activeRoute: NavRoute;
+  uiMode: UiMode;
   backendHealthy: boolean;
   allowLossy: boolean;
   onOpenMobileMenu: () => void;
 }
 
-const ROUTE_META: Record<NavRoute, { title: string; subtitle: string }> = {
+const SIMPLE_META: Record<NavRoute, { title: string; subtitle: string }> = {
+  dashboard: {
+    title: "Resumen general",
+    subtitle: "Espacio ahorrado y actividad reciente en tu equipo",
+  },
+  compressor: {
+    title: "Comprimir documentos y fotos",
+    subtitle: "Arrastra tus archivos, elige calidad y descarga en 1 clic sin tocar tus originales",
+  },
+  results: {
+    title: "Mis descargas listas",
+    subtitle: "Todos los archivos aquí fueron verificados para abrir sin errores",
+  },
+  history: {
+    title: "Historial de operaciones",
+    subtitle: "Registro completo de archivos procesados",
+  },
+  docs: {
+    title: "Ayuda, Seguridad y Diagnóstico",
+    subtitle: "Guía en 3 pasos, garantías de seguridad y visor técnico de logs",
+  },
+  settings: {
+    title: "Configuración",
+    subtitle: "Preferencias de compresión y formatos compatibles",
+  },
+};
+
+const TECHNICAL_META: Record<NavRoute, { title: string; subtitle: string }> = {
   dashboard: {
     title: "Centro de Control y Seguridad",
-    subtitle: "Balance real de almacenamiento, controles verificados y registro de operaciones",
+    subtitle: "Balance real de almacenamiento, controles verificados y ledger de operaciones",
   },
   compressor: {
     title: "Compresor de Documentos",
-    subtitle: "Flujo rápido: arrastra, optimiza con validación SHA-256 y descarga en ZIP",
+    subtitle: "Magic Bytes, simulación Modo 2, cola SSE y validación SHA-256",
   },
   results: {
     title: "Resultados Validados y Paquetes ZIP",
@@ -28,7 +56,7 @@ const ROUTE_META: Record<NavRoute, { title: string; subtitle: string }> = {
   },
   docs: {
     title: "Guía, Seguridad y Logs en Vivo",
-    subtitle: "Documentación operativa integrada, controles de integridad y diagnóstico en tiempo real",
+    subtitle: "Documentación operativa integrada, controles de integridad y diagnóstico",
   },
   settings: {
     title: "Configuración y Matriz de Formatos",
@@ -38,11 +66,12 @@ const ROUTE_META: Record<NavRoute, { title: string; subtitle: string }> = {
 
 export function Topbar({
   activeRoute,
+  uiMode,
   backendHealthy,
   allowLossy,
   onOpenMobileMenu,
 }: TopbarProps) {
-  const meta = ROUTE_META[activeRoute];
+  const meta = (uiMode === "simple" ? SIMPLE_META : TECHNICAL_META)[activeRoute];
 
   return (
     <header className="topbar">
@@ -64,10 +93,24 @@ export function Topbar({
       <div className="topbar-right">
         <Badge tone={allowLossy ? "warning" : "success"}>
           <IconShield />
-          <span>{allowLossy ? "Lossy autorizado" : "Lossless estricto"}</span>
+          <span>
+            {uiMode === "simple"
+              ? allowLossy
+                ? "Máximo ahorro"
+                : "Calidad 100% original"
+              : allowLossy
+                ? "Lossy autorizado"
+                : "Lossless estricto"}
+          </span>
         </Badge>
         <Badge tone={backendHealthy ? "info" : "error"}>
-          <span>{backendHealthy ? "Motor local activo" : "Sin conexión"}</span>
+          <span>
+            {backendHealthy
+              ? uiMode === "simple"
+                ? "Listo en tu equipo"
+                : "Motor local activo"
+              : "Sin conexión"}
+          </span>
         </Badge>
       </div>
     </header>

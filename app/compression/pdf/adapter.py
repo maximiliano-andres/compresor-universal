@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import io
 import time
 
 import mozjpeg_lossless_optimization
 import pikepdf
+from PIL import Image
 
 from app.compression.base import BaseCompressorAdapter
 from app.core.enums import CompressionMode
@@ -58,7 +60,15 @@ class PdfCompressorAdapter(BaseCompressorAdapter):
                         error="PDF cifrado detectado por pikepdf.",
                     )
 
-                optimized_jpegs = self._optimize_embedded_jpegs(pdf)
+                if request.allow_lossy:
+                    optimized_jpegs = self._optimize_embedded_images_lossy(pdf)
+                    algo = "pdf_pikepdf_lossy_scanned_images"
+                    mode = CompressionMode.LOSSY
+                else:
+                    optimized_jpegs = self._optimize_embedded_jpegs(pdf)
+                    algo = "pdf_pikepdf_lossless_objstreams"
+                    mode = CompressionMode.LOSSLESS
+
                 pdf.remove_unreferenced_resources()
                 pdf.save(
                     request.output_path,
@@ -70,16 +80,20 @@ class PdfCompressorAdapter(BaseCompressorAdapter):
                 )
 
             final_size = request.output_path.stat().st_size
-            warnings: tuple[str, ...] = (
-                (f"Se optimizaron {optimized_jpegs} imágenes JPEG incrustadas sin pérdida.",)
-                if optimized_jpegs > 0
-                else ()
-            )
+            if optimized_jpegs > 0:
+                note = (
+                    f"Se optimizaron {optimized_jpegs} imágenes incrustadas (modo Máximo ahorro)."
+                    if request.allow_lossy
+                    else f"Se optimizaron {optimized_jpegs} imágenes JPEG incrustadas sin pérdida."
+                )
+                warnings: tuple[str, ...] = (note,)
+            else:
+                warnings = ()
             return CompressionResult(
                 success=True,
                 output_path=request.output_path,
-                algorithm="pdf_pikepdf_lossless_objstreams",
-                compression_mode=CompressionMode.LOSSLESS,
+                algorithm=algo,
+                compression_mode=mode,
                 original_size=original_size,
                 final_size=final_size,
                 duration_ms=round((time.perf_counter() - start) * 1000.0, 2),
@@ -123,6 +137,57 @@ class PdfCompressorAdapter(BaseCompressorAdapter):
             except Exception as exc:
                 logger.debug(
                     "pdf_embedded_jpeg_skipped",
+                    module_folder="app/compression/pdf",
+                    error=str(exc),
+                )
+                continue
+        return optimized_count
+
+    @staticmethod
+    def _optimize_embedded_images_lossy(pdf: pikepdf.Pdf) -> int:
+        """Optimiza imágenes pesadas dentro de PDFs escaneados cuando allow_lossy=True."""
+        optimized_count = 0
+        max_dim = 2000
+        for obj in pdf.objects:
+            if not isinstance(obj, pikepdf.Stream):
+                continue
+            if obj.get("/Subtype") != pikepdf.Name.Image:
+                continue
+            # Evitar máscaras de transparencia o imágenes con SMask/ImageMask
+            if obj.get("/ImageMask") or obj.get("/SMask") or obj.get("/Mask"):
+                continue
+            try:
+                raw_len = len(obj.read_raw_bytes())
+                if raw_len < 4096:
+                    continue
+                pdf_img = pikepdf.PdfImage(obj)
+                pil_img = pdf_img.as_pil_image()
+                if pil_img.mode not in {"RGB", "L"}:
+                    if pil_img.mode in {"RGBA", "LA", "P"}:
+                        continue
+                    pil_img = pil_img.convert("RGB")
+
+                if max(pil_img.size) > max_dim:
+                    pil_img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+
+                buf = io.BytesIO()
+                pil_img.save(buf, format="JPEG", quality=78, optimize=True, progressive=True)
+                new_bytes = buf.getvalue()
+
+                if len(new_bytes) < raw_len:
+                    obj.write(new_bytes, filter=pikepdf.Name.DCTDecode)
+                    obj["/Width"] = pil_img.width
+                    obj["/Height"] = pil_img.height
+                    obj["/ColorSpace"] = (
+                        pikepdf.Name.DeviceGray
+                        if pil_img.mode == "L"
+                        else pikepdf.Name.DeviceRGB
+                    )
+                    obj["/BitsPerComponent"] = 8
+                    optimized_count += 1
+            except Exception as exc:
+                logger.debug(
+                    "pdf_embedded_lossy_image_skipped",
                     module_folder="app/compression/pdf",
                     error=str(exc),
                 )

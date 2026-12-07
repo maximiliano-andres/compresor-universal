@@ -52,6 +52,14 @@ class BulkDownloadRequestBody(BaseModel):
     job_ids: list[str] = Field(min_length=1, max_length=5000)
 
 
+class StorageCleanupRequestBody(BaseModel):
+    """Solicitud explícita de limpieza manual de almacenamiento."""
+
+    target: str = Field(pattern="^(staging|processed|all_safe)$")
+    confirm: bool = False
+    actor: str = "local_user"
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Construye la aplicación FastAPI con su servicio y frontend estático."""
     cfg = settings or Settings()
@@ -317,6 +325,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=404, detail="Resultado no disponible o validación no aprobada."
             )
         return FileResponse(path=str(path), filename=path.name)
+
+    @api.get("/api/results/{job_id}/preview")
+    def preview_image_result(
+        job_id: str,
+        version: str = Query(default="processed", pattern="^(original|processed)$"),
+    ) -> FileResponse:
+        found = service.get_preview_image_path(job_id, version=version)
+        if found is None:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Vista previa disponible únicamente para imágenes validadas "
+                    "(PNG/JPG/WebP/GIF)."
+                ),
+            )
+        img_path, mime = found
+        return FileResponse(path=str(img_path), media_type=mime)
+
+    @api.get("/api/storage/stats")
+    def storage_stats() -> dict[str, Any]:
+        return service.get_storage_stats()
+
+    @api.post("/api/storage/cleanup")
+    def storage_cleanup(body: StorageCleanupRequestBody) -> dict[str, Any]:
+        if not body.confirm:
+            raise HTTPException(
+                status_code=400,
+                detail="La limpieza manual requiere confirmación explícita (confirm=true).",
+            )
+        return service.cleanup_storage(target=body.target, actor=body.actor)
 
     @api.get("/api/audit")
     def query_audit(

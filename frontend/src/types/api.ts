@@ -178,3 +178,23 @@ export interface DiagnosticLogsResponse {
   count: number;
   entries: DiagnosticLogEntry[];
 }
+
+export interface StorageDirStat {
+  files: number;
+  bytes: number;
+}
+
+export interface StorageStats {
+  originals: StorageDirStat;
+  processed: StorageDirStat;
+  staging_temp: StorageDirStat;
+  logs: StorageDirStat;
+  total_bytes: number;
+}
+
+export interface StorageCleanupResponse {
+  target: string;
+  removed_files: number;
+  freed_bytes: number;
+  stats: StorageStats;
+}

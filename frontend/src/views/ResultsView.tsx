@@ -4,22 +4,27 @@ import type { ProcessingResultItem } from "../types/api";
 import {
   formatBytes,
   formatDateTime,
+  friendlyTechniqueLabel,
+  friendlyWarningMessage,
   shortHash,
   statusLabel,
 } from "../utils/format";
+import type { UiMode } from "../components/layout/Sidebar";
 import { Badge, toneForStatus } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { ComparisonBar } from "../components/ui/ComparisonBar";
 import { IconDownload, IconRefresh } from "../components/ui/Icons";
+import { ImageCompareSlider } from "../components/ui/ImageCompareSlider";
 import { Modal } from "../components/ui/Modal";
 
 interface ResultsViewProps {
   results: ProcessingResultItem[];
+  uiMode: UiMode;
   loading: boolean;
   onRefresh: () => void;
 }
 
-export function ResultsView({ results, loading, onRefresh }: ResultsViewProps) {
+export function ResultsView({ results, uiMode, loading, onRefresh }: ResultsViewProps) {
   const [selectedDetail, setSelectedDetail] = useState<ProcessingResultItem | null>(null);
   const [selectedJobIds, setSelectedJobIds] = useState<Set<string>>(new Set());
   const [downloadingZip, setDownloadingZip] = useState(false);
@@ -29,6 +34,14 @@ export function ResultsView({ results, loading, onRefresh }: ResultsViewProps) {
     () => results.filter((r) => r.downloadable),
     [results],
   );
+
+  const totalSummary = useMemo(() => {
+    const orig = downloadableResults.reduce((acc, r) => acc + r.original_size, 0);
+    const fin = downloadableResults.reduce((acc, r) => acc + r.final_size, 0);
+    const saved = Math.max(0, orig - fin);
+    const pct = orig > 0 ? Math.round((saved / orig) * 1000) / 10 : 0;
+    return { count: downloadableResults.length, orig, fin, saved, pct };
+  }, [downloadableResults]);
 
   const toggleAll = () => {
     if (selectedJobIds.size === downloadableResults.length && downloadableResults.length > 0) {
@@ -47,8 +60,8 @@ export function ResultsView({ results, loading, onRefresh }: ResultsViewProps) {
     });
   };
 
-  const handleBulkZipDownload = async () => {
-    const ids = Array.from(selectedJobIds);
+  const handleBulkZipDownload = async (explicitIds?: string[]) => {
+    const ids = explicitIds ?? Array.from(selectedJobIds);
     if (ids.length === 0) return;
     setDownloadingZip(true);
     setZipError(null);
@@ -71,6 +84,40 @@ export function ResultsView({ results, loading, onRefresh }: ResultsViewProps) {
 
   return (
     <>
+      {totalSummary.count > 0 && (
+        <section className="celebration-banner" aria-label="Resumen de ahorro real">
+          <div>
+            <div className="celebration-title">
+              ¡Listo! {totalSummary.count} archivo{totalSummary.count === 1 ? "" : "s"} optimizado
+              {totalSummary.count === 1 ? "" : "s"} y verificado
+              {totalSummary.count === 1 ? "" : "s"}
+            </div>
+            <div className="celebration-sub">
+              Pasaron de <strong className="mono">{formatBytes(totalSummary.orig)}</strong> a{" "}
+              <strong className="mono">{formatBytes(totalSummary.fin)}</strong> — ahorraste{" "}
+              <strong className="mono">
+                {formatBytes(totalSummary.saved)} ({totalSummary.pct}%)
+              </strong>
+            </div>
+          </div>
+          <Button
+            variant="primary"
+            className="btn-lg"
+            disabled={downloadingZip}
+            onClick={() =>
+              void handleBulkZipDownload(downloadableResults.map((r) => r.job_id))
+            }
+          >
+            <IconDownload />
+            <span>
+              {downloadingZip
+                ? "Empaquetando ZIP..."
+                : `Descargar todo (${totalSummary.count}) en ZIP`}
+            </span>
+          </Button>
+        </section>
+      )}
+
       <div className="panel">
         <div className="panel-header">
           <div>
@@ -159,7 +206,9 @@ export function ResultsView({ results, loading, onRefresh }: ResultsViewProps) {
                       </div>
                       {item.warnings && item.warnings.length > 0 && !item.downloadable && (
                         <div style={{ fontSize: 12, color: "var(--color-warning)", marginTop: 2 }}>
-                          {item.warnings[0]}
+                          {uiMode === "simple"
+                            ? friendlyWarningMessage(item.warnings[0])
+                            : item.warnings[0]}
                         </div>
                       )}
                     </td>
@@ -181,8 +230,14 @@ export function ResultsView({ results, loading, onRefresh }: ResultsViewProps) {
                         {item.validation_passed ? "Validado" : "Fallido"}
                       </Badge>
                     </td>
-                    <td className="mono" style={{ fontSize: 12 }}>
-                      {item.technique}
+                    <td
+                      className={uiMode === "technical" ? "mono" : undefined}
+                      style={{ fontSize: 12 }}
+                      title={item.technique}
+                    >
+                      {uiMode === "simple"
+                        ? friendlyTechniqueLabel(item.technique)
+                        : item.technique}
                     </td>
                     <td>
                       <div className="toolbar" style={{ gap: 6 }}>
@@ -191,7 +246,7 @@ export function ResultsView({ results, loading, onRefresh }: ResultsViewProps) {
                           size="sm"
                           onClick={() => setSelectedDetail(item)}
                         >
-                          Detalles
+                          {uiMode === "simple" ? "Detalles técnicos" : "Detalles"}
                         </Button>
                         {item.downloadable ? (
                           <a
@@ -240,6 +295,15 @@ export function ResultsView({ results, loading, onRefresh }: ResultsViewProps) {
       >
         {selectedDetail && (
           <>
+            {selectedDetail.downloadable &&
+              ["png", "jpeg", "webp", "gif"].includes(selectedDetail.detected_format) && (
+                <ImageCompareSlider
+                  originalUrl={apiClient.getPreviewImageUrl(selectedDetail.job_id, "original")}
+                  processedUrl={apiClient.getPreviewImageUrl(selectedDetail.job_id, "processed")}
+                  alt={selectedDetail.filename}
+                />
+              )}
+
             <ComparisonBar
               originalBytes={selectedDetail.original_size}
               finalBytes={selectedDetail.final_size}

@@ -560,6 +560,108 @@ class CompressorService:
 
         return len(manifest_items)
 
+    def get_preview_image_path(self, job_id: str, *, version: str) -> tuple[Path, str] | None:
+        """Devuelve ruta y MIME para vista previa Antes/Después de imágenes validadas."""
+        previewable = {
+            "png": "image/png",
+            "jpeg": "image/jpeg",
+            "webp": "image/webp",
+            "gif": "image/gif",
+        }
+        with self.db.session_scope() as session:
+            row = session.execute(
+                select(ProcessingResultORM, JobORM, DocumentORM)
+                .join(JobORM, ProcessingResultORM.job_id == JobORM.id)
+                .join(DocumentORM, JobORM.document_id == DocumentORM.id)
+                .where(JobORM.id == job_id)
+            ).first()
+            if row is None:
+                return None
+            res, _job, doc = row
+            mime = previewable.get(doc.detected_format)
+            if mime is None:
+                return None
+
+            if version == "original":
+                candidate = Path(doc.original_path).resolve()
+                if (
+                    not candidate.is_relative_to(self.storage.originals_dir)
+                    or not candidate.is_file()
+                ):
+                    return None
+                return candidate, mime
+
+            if not res.output_path or not res.validation_passed:
+                return None
+            candidate = Path(res.output_path).resolve()
+            if (
+                not candidate.is_relative_to(self.storage.processed_dir)
+                or not candidate.is_file()
+            ):
+                return None
+            return candidate, mime
+
+    def get_storage_stats(self) -> dict[str, Any]:
+        """Calcula el espacio ocupado y conteo de archivos en cada carpeta de almacenamiento."""
+        def _dir_stats(directory: Path) -> dict[str, int]:
+            if not directory.is_dir():
+                return {"files": 0, "bytes": 0}
+            files = 0
+            total_bytes = 0
+            for entry in directory.rglob("*"):
+                if entry.is_file():
+                    files += 1
+                    total_bytes += entry.stat().st_size
+            return {"files": files, "bytes": total_bytes}
+
+        originals = _dir_stats(self.storage.originals_dir)
+        processed = _dir_stats(self.storage.processed_dir)
+        staging = _dir_stats(self.storage.staging_dir)
+        logs = _dir_stats(self.storage.logs_dir)
+        return {
+            "originals": originals,
+            "processed": processed,
+            "staging_temp": staging,
+            "logs": logs,
+            "total_bytes": (
+                originals["bytes"] + processed["bytes"] + staging["bytes"] + logs["bytes"]
+            ),
+        }
+
+    def cleanup_storage(self, *, target: str, actor: str = "local_user") -> dict[str, Any]:
+        """Limpieza manual explícita y auditada de temporales o archivos procesados."""
+        removed_files = 0
+        freed_bytes = 0
+
+        if target in {"staging", "all_safe"}:
+            removed_files += self.storage.cleanup_orphaned_staging()
+            for entry in list(self.storage.staging_dir.iterdir()):
+                if entry.is_file():
+                    freed_bytes += entry.stat().st_size
+                    entry.unlink(missing_ok=True)
+                    removed_files += 1
+
+        if target in {"processed", "all_safe"}:
+            for entry in list(self.storage.processed_dir.rglob("*")):
+                if entry.is_file():
+                    freed_bytes += entry.stat().st_size
+                    entry.unlink(missing_ok=True)
+                    removed_files += 1
+
+        self.audit.log(
+            action=AuditAction.SKIP,
+            outcome="cleaned",
+            actor=actor,
+            technique=f"manual_cleanup_{target}",
+            metadata={"target": target, "removed_files": removed_files, "freed_bytes": freed_bytes},
+        )
+        return {
+            "target": target,
+            "removed_files": removed_files,
+            "freed_bytes": freed_bytes,
+            "stats": self.get_storage_stats(),
+        }
+
     def _get_document_path(self, document_id: str) -> Path:
         with self.db.session_scope() as session:
             doc = session.get(DocumentORM, document_id)

@@ -8,9 +8,12 @@ import type {
 import {
   confidenceLabel,
   formatBytes,
+  friendlyTechniqueLabel,
+  friendlyWarningMessage,
   riskLabel,
   statusLabel,
 } from "../utils/format";
+import type { UiMode } from "../components/layout/Sidebar";
 import { Badge, toneForStatus } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { ComparisonBar } from "../components/ui/ComparisonBar";
@@ -20,6 +23,7 @@ import { Modal } from "../components/ui/Modal";
 interface CompressorViewProps {
   documents: RegisteredDocument[];
   preselectedIds?: string[];
+  uiMode: UiMode;
   preferences: SessionPreferences;
   onUpdatePreferences: (next: SessionPreferences) => void;
   onDocumentsChanged: () => Promise<void>;
@@ -30,6 +34,7 @@ interface CompressorViewProps {
 export function CompressorView({
   documents,
   preselectedIds,
+  uiMode,
   preferences,
   onUpdatePreferences,
   onDocumentsChanged,
@@ -349,10 +354,15 @@ export function CompressorView({
         <div className="dropzone-icon">
           <IconCompress width="24" height="24" />
         </div>
-        <h2 className="dropzone-title">Arrastra y suelta documentos o carpetas aquí</h2>
+        <h2 className="dropzone-title">
+          {uiMode === "simple"
+            ? "Arrastra aquí tus PDFs, Word, Excel, fotos o carpetas"
+            : "Arrastra y suelta documentos o carpetas aquí"}
+        </h2>
         <p className="dropzone-sub">
-          Identificación real por cabeceras binarias · Procesamiento 100% local · Originales
-          intactos
+          {uiMode === "simple"
+            ? "Ideal para facturas, contratos, tareas, currículums y fotos · Tus archivos originales nunca se modifican"
+            : "Identificación real por Magic Bytes · Procesamiento 100% local · Originales intactos"}
         </p>
         <div className="dropzone-actions">
           <Button
@@ -403,6 +413,55 @@ export function CompressorView({
           </span>
         </div>
       )}
+
+      {/* Selector visual de 2 perfiles claros (Ley de Hick-Hyman) */}
+      <section className="profile-picker" aria-label="Elegir modo de compresión">
+        <button
+          type="button"
+          className={`profile-card ${!preferences.allowLossy ? "selected" : ""}`}
+          onClick={() =>
+            onUpdatePreferences({ ...preferences, allowLossy: false, preserveMetadata: true })
+          }
+        >
+          <div className="profile-card-head">
+            <span>🛡️ Calidad 100% original</span>
+            <Badge tone="success">Recomendado</Badge>
+          </div>
+          <p className="profile-card-desc">
+            Para facturas, contratos, tareas, Excel y planos. Conserva nitidez exacta sin perder
+            información.
+            {uiMode === "technical" && (
+              <span className="mono" style={{ display: "block", marginTop: 4 }}>
+                Lossless estricto · preserve_metadata=true
+              </span>
+            )}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          className={`profile-card ${preferences.allowLossy ? "selected" : ""}`}
+          onClick={() => {
+            if (!preferences.allowLossy) setConfirmLossyOpen(true);
+          }}
+        >
+          <div className="profile-card-head">
+            <span>⚡ Máximo ahorro (fotos pesadas)</span>
+            <Badge tone={preferences.allowLossy ? "warning" : "neutral"}>
+              {preferences.allowLossy ? "Activo" : "Opcional"}
+            </Badge>
+          </div>
+          <p className="profile-card-desc">
+            Reduce mucho más fotos JPG y WebP para enviar por correo o WhatsApp, con ajuste visual
+            mínimo.
+            {uiMode === "technical" && (
+              <span className="mono" style={{ display: "block", marginTop: 4 }}>
+                allow_lossy=true · JPG q85 progresivo / WebP q82
+              </span>
+            )}
+          </p>
+        </button>
+      </section>
 
       {/* Comparativa previa de estimación (solo si hay seleccionados) */}
       {selectionSummary.count > 0 && (
@@ -710,7 +769,9 @@ export function CompressorView({
                         <div style={{ fontWeight: 600 }}>{doc.filename}</div>
                         {doc.blockers.length > 0 && (
                           <div style={{ fontSize: 12, color: "var(--color-error)", marginTop: 2 }}>
-                            {doc.blockers[0]}
+                            {uiMode === "simple"
+                              ? friendlyWarningMessage(doc.blockers[0])
+                              : doc.blockers[0]}
                           </div>
                         )}
                       </td>
@@ -732,8 +793,14 @@ export function CompressorView({
                           ? `${formatBytes(est.saved_bytes)} (${est.reduction_pct ?? 0}%)`
                           : "—"}
                       </td>
-                      <td className="mono" style={{ fontSize: 12 }}>
-                        {est?.technique ?? "none"}
+                      <td
+                        className={uiMode === "technical" ? "mono" : undefined}
+                        style={{ fontSize: 12 }}
+                        title={est?.technique ?? "none"}
+                      >
+                        {uiMode === "simple"
+                          ? friendlyTechniqueLabel(est?.technique)
+                          : (est?.technique ?? "none")}
                       </td>
                       <td>
                         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { apiClient } from "./api/client";
-import { Sidebar, type NavRoute } from "./components/layout/Sidebar";
+import { Sidebar, type NavRoute, type UiMode } from "./components/layout/Sidebar";
 import { Topbar } from "./components/layout/Topbar";
 import type {
   DashboardSummary,
@@ -16,7 +16,17 @@ import { ResultsView } from "./views/ResultsView";
 import { SettingsView } from "./views/SettingsView";
 
 export function App() {
-  const [activeRoute, setActiveRoute] = useState<NavRoute>("dashboard");
+  const [uiMode, setUiMode] = useState<UiMode>(() => {
+    try {
+      const saved = window.localStorage.getItem("compresor_ui_mode");
+      return saved === "technical" ? "technical" : "simple";
+    } catch {
+      return "simple";
+    }
+  });
+  const [activeRoute, setActiveRoute] = useState<NavRoute>(() =>
+    uiMode === "technical" ? "dashboard" : "compressor",
+  );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [backendHealthy, setBackendHealthy] = useState(true);
@@ -100,6 +110,18 @@ export function App() {
     [preferences.actor, refreshDocuments, refreshDashboard],
   );
 
+  const handleChangeUiMode = (nextMode: UiMode) => {
+    setUiMode(nextMode);
+    try {
+      window.localStorage.setItem("compresor_ui_mode", nextMode);
+    } catch {
+      // ignore storage errors
+    }
+    if (nextMode === "simple" && !["compressor", "results", "docs"].includes(activeRoute)) {
+      setActiveRoute("compressor");
+    }
+  };
+
   const handleNavigate = (route: NavRoute) => {
     setActiveRoute(route);
     if (route === "dashboard") void refreshDashboard();
@@ -111,6 +133,8 @@ export function App() {
     <div className="app-shell">
       <Sidebar
         activeRoute={activeRoute}
+        uiMode={uiMode}
+        onChangeUiMode={handleChangeUiMode}
         onNavigate={handleNavigate}
         telemetry={dashboard?.telemetry ?? null}
         mobileOpen={mobileMenuOpen}
@@ -120,6 +144,7 @@ export function App() {
       <div className="main-wrapper">
         <Topbar
           activeRoute={activeRoute}
+          uiMode={uiMode}
           backendHealthy={backendHealthy}
           allowLossy={preferences.allowLossy}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
@@ -141,6 +166,7 @@ export function App() {
             <CompressorView
               documents={documents}
               preselectedIds={preselectedIds}
+              uiMode={uiMode}
               preferences={preferences}
               onUpdatePreferences={setPreferences}
               onDocumentsChanged={async () => {
@@ -154,6 +180,7 @@ export function App() {
           {activeRoute === "results" && (
             <ResultsView
               results={results}
+              uiMode={uiMode}
               loading={loadingResults}
               onRefresh={() => void refreshResults()}
             />

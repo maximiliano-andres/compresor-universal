@@ -52,6 +52,9 @@ dev = [
     "pip-audit>=2.7.3",
 ]
 
+[project.scripts]
+compresor = "app.cli:main"
+
 [tool.hatch.build.targets.wheel]
 packages = ["app"]
 
