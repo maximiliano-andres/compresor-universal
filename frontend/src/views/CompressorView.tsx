@@ -1,0 +1,736 @@
+import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { apiClient } from "../api/client";
+import type {
+  BatchProgress,
+  RegisteredDocument,
+  SessionPreferences,
+} from "../types/api";
+import {
+  confidenceLabel,
+  formatBytes,
+  riskLabel,
+  statusLabel,
+} from "../utils/format";
+import { Badge, toneForStatus } from "../components/ui/Badge";
+import { Button } from "../components/ui/Button";
+import { ComparisonBar } from "../components/ui/ComparisonBar";
+import { IconCompress, IconRefresh } from "../components/ui/Icons";
+import { Modal } from "../components/ui/Modal";
+
+interface CompressorViewProps {
+  documents: RegisteredDocument[];
+  preferences: SessionPreferences;
+  onUpdatePreferences: (next: SessionPreferences) => void;
+  onDocumentsChanged: () => Promise<void>;
+  onBatchCompleted: () => Promise<void>;
+  onGoToResults: () => void;
+}
+
+export function CompressorView({
+  documents,
+  preferences,
+  onUpdatePreferences,
+  onDocumentsChanged,
+  onBatchCompleted,
+  onGoToResults,
+}: CompressorViewProps) {
+  const [dragActive, setDragActive] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadFeedback, setUploadFeedback] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [simulatingId, setSimulatingId] = useState<string | null>(null);
+  const [simulatingBulk, setSimulatingBulk] = useState(false);
+
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [confirmLossyOpen, setConfirmLossyOpen] = useState(false);
+
+  const [activeBatchId, setActiveBatchId] = useState<string | null>(null);
+  const [batchProgress, setBatchProgress] = useState<BatchProgress | null>(null);
+  const [batchStartTime, setBatchStartTime] = useState<number | null>(null);
+  const [elapsedSec, setElapsedSec] = useState<number>(0);
+  const [batchError, setBatchError] = useState<string | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
+
+  const selectableDocs = useMemo(
+    () => documents.filter((d) => d.lossless_supported),
+    [documents],
+  );
+
+  // Mantener selección limpia si cambia la lista de documentos
+  useEffect(() => {
+    const validIds = new Set(selectableDocs.map((d) => d.document_id));
+    setSelectedIds((prev) => {
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (validIds.has(id)) next.add(id);
+      }
+      return next;
+    });
+  }, [selectableDocs]);
+
+  // Polling real del lote asíncrono en /api/batches/{batch_id}
+  useEffect(() => {
+    if (!activeBatchId) return;
+    let cancelled = false;
+
+    const poll = async () => {
+      try {
+        const progress = await apiClient.getBatchProgress(activeBatchId);
+        if (cancelled) return;
+        setBatchProgress(progress);
+
+        const terminal = new Set([
+          "completed",
+          "completed_with_errors",
+          "failed",
+          "cancelled",
+        ]);
+        if (terminal.has(progress.status)) {
+          setActiveBatchId(null);
+          await onBatchCompleted();
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setBatchError(err instanceof Error ? err.message : "Error consultando el lote.");
+          setActiveBatchId(null);
+        }
+      }
+    };
+
+    void poll();
+    const interval = window.setInterval(() => {
+      void poll();
+    }, 700);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [activeBatchId, onBatchCompleted]);
+
+  // Contador real de tiempo transcurrido mientras el lote está activo
+  useEffect(() => {
+    if (!activeBatchId || !batchStartTime) return;
+    const timer = window.setInterval(() => {
+      setElapsedSec((Date.now() - batchStartTime) / 1000);
+    }, 200);
+    return () => window.clearInterval(timer);
+  }, [activeBatchId, batchStartTime]);
+
+  const handleFilesSelected = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
+    setUploading(true);
+    setUploadError(null);
+    setUploadFeedback(`Analizando cabeceras y estructura de ${files.length} archivo(s)...`);
+
+    try {
+      const res = await apiClient.uploadFiles(files, preferences.actor);
+      const newlySelectable = res.registered
+        .filter((d) => d.lossless_supported)
+        .map((d) => d.document_id);
+
+      setUploadFeedback(
+        `Registrados: ${res.registered.length} archivo(s)` +
+          (res.errors.length > 0 ? ` · Con errores: ${res.errors.length}` : ""),
+      );
+      if (res.errors.length > 0) {
+        setUploadError(res.errors.map((e) => `${e.filename}: ${e.error}`).join(" | "));
+      }
+      await onDocumentsChanged();
+
+      if (newlySelectable.length > 0) {
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          for (const id of newlySelectable) next.add(id);
+          return next;
+        });
+      }
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : "Error al cargar archivos.");
+      setUploadFeedback(null);
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      if (folderInputRef.current) folderInputRef.current.value = "";
+    }
+  };
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setDragActive(false);
+    void handleFilesSelected(event.dataTransfer.files);
+  };
+
+  const toggleSelectAll = () => {
+    if (selectedIds.size === selectableDocs.length && selectableDocs.length > 0) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(selectableDocs.map((d) => d.document_id)));
+    }
+  };
+
+  const toggleOne = (docId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(docId)) next.delete(docId);
+      else next.add(docId);
+      return next;
+    });
+  };
+
+  const handleSimulateSelected = async () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    setSimulatingBulk(true);
+    setUploadError(null);
+    try {
+      for (const id of ids) {
+        setSimulatingId(id);
+        await apiClient.simulateDocument(id, preferences.actor);
+      }
+      await onDocumentsChanged();
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : "Error durante la simulación.");
+    } finally {
+      setSimulatingId(null);
+      setSimulatingBulk(false);
+    }
+  };
+
+  const handleStartCompression = async () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    setBatchError(null);
+    setBatchProgress(null);
+    setElapsedSec(0);
+
+    try {
+      const submitted = await apiClient.submitBatch({
+        document_ids: ids,
+        allow_lossy: preferences.allowLossy,
+        preserve_metadata: preferences.preserveMetadata,
+        actor: preferences.actor,
+      });
+      setBatchStartTime(Date.now());
+      setActiveBatchId(submitted.batch_id);
+    } catch (err) {
+      setBatchError(err instanceof Error ? err.message : "Error al iniciar el lote.");
+    }
+  };
+
+  const handleCancelBatch = async () => {
+    if (!activeBatchId) return;
+    try {
+      await apiClient.cancelBatch(activeBatchId, preferences.actor);
+    } catch (err) {
+      setBatchError(err instanceof Error ? err.message : "Error al cancelar el lote.");
+    }
+  };
+
+  // Resumen de estimación real para los archivos seleccionados
+  const selectionSummary = useMemo(() => {
+    const selected = documents.filter((d) => selectedIds.has(d.document_id));
+    let totalOrig = 0;
+    let totalEstimated = 0;
+    let estimatedCount = 0;
+
+    for (const doc of selected) {
+      totalOrig += doc.original_size;
+      if (doc.estimate && doc.estimate.estimated_size !== null) {
+        totalEstimated += doc.estimate.estimated_size;
+        estimatedCount += 1;
+      } else {
+        totalEstimated += doc.original_size;
+      }
+    }
+
+    const potentialSaved = Math.max(0, totalOrig - totalEstimated);
+    const potentialPct =
+      totalOrig > 0 && estimatedCount > 0
+        ? Math.round((potentialSaved / totalOrig) * 1000) / 10
+        : null;
+
+    return {
+      count: selected.length,
+      totalOrig,
+      totalEstimated,
+      estimatedCount,
+      potentialSaved,
+      potentialPct,
+    };
+  }, [documents, selectedIds]);
+
+  const currentStep = activeBatchId || batchProgress ? 3 : documents.length > 0 ? 2 : 1;
+
+  return (
+    <>
+      {/* Stepper de 3 etapas (Ley de Miller) */}
+      <div className="stepper" aria-label="Etapas del proceso">
+        <div className={`step-card ${currentStep === 1 ? "active" : ""}`}>
+          <span className="step-num">1</span>
+          <div>
+            <strong style={{ fontSize: 13 }}>Selección y Detección</strong>
+            <div className="panel-subtitle">Magic Bytes y validación</div>
+          </div>
+        </div>
+        <div className={`step-card ${currentStep === 2 ? "active" : ""}`}>
+          <span className="step-num">2</span>
+          <div>
+            <strong style={{ fontSize: 13 }}>Análisis y Estimación</strong>
+            <div className="panel-subtitle">Simulación sin tocar originales</div>
+          </div>
+        </div>
+        <div className={`step-card ${currentStep === 3 ? "active" : ""}`}>
+          <span className="step-num">3</span>
+          <div>
+            <strong style={{ fontSize: 13 }}>Procesamiento y Validación</strong>
+            <div className="panel-subtitle">Cola asíncrona e integridad</div>
+          </div>
+        </div>
+      </div>
+
+      {/* Zona Drag & Drop (Ley de Fitts) */}
+      <section
+        className={`dropzone ${dragActive ? "dragover" : ""}`}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragActive(true);
+        }}
+        onDragLeave={() => setDragActive(false)}
+        onDrop={handleDrop}
+        aria-label="Zona de carga de archivos"
+      >
+        <div className="dropzone-icon">
+          <IconCompress width="24" height="24" />
+        </div>
+        <h2 className="dropzone-title">Arrastra y suelta documentos o carpetas aquí</h2>
+        <p className="dropzone-sub">
+          Identificación real por cabeceras binarias · Procesamiento 100% local · Originales
+          intactos
+        </p>
+        <div className="dropzone-actions">
+          <Button
+            variant="primary"
+            disabled={uploading}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            {uploading ? "Cargando y analizando..." : "Seleccionar archivos"}
+          </Button>
+          <Button
+            variant="secondary"
+            disabled={uploading}
+            onClick={() => folderInputRef.current?.click()}
+          >
+            Seleccionar carpeta
+          </Button>
+        </div>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          hidden
+          onChange={(e) => void handleFilesSelected(e.target.files)}
+        />
+        <input
+          ref={folderInputRef}
+          type="file"
+          multiple
+          hidden
+          // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+          // @ts-ignore webkitdirectory is supported by Chromium/Safari/Edge
+          webkitdirectory=""
+          onChange={(e) => void handleFilesSelected(e.target.files)}
+        />
+
+        {uploadFeedback && (
+          <p style={{ marginTop: 14, fontSize: 13, color: "var(--color-text-secondary)" }}>
+            {uploadFeedback}
+          </p>
+        )}
+      </section>
+
+      {uploadError && (
+        <div className="alert alert-error" role="alert">
+          <span>
+            <strong>Error en carga o simulación:</strong> {uploadError}
+          </span>
+        </div>
+      )}
+
+      {/* Comparativa previa de estimación (solo si hay seleccionados) */}
+      {selectionSummary.count > 0 && (
+        <section className="panel" aria-label="Resumen de estimación previa">
+          <div className="panel-header">
+            <div>
+              <h2 className="panel-title">
+                Análisis y Estimación Previa ({selectionSummary.count} seleccionado
+                {selectionSummary.count === 1 ? "" : "s"})
+              </h2>
+              <p className="panel-subtitle">
+                Los valores marcados como estimación proceden del análisis estructural o simulación
+                temporal y pueden variar frente al resultado definitivo.
+              </p>
+            </div>
+            <Badge tone="info">
+              {selectionSummary.estimatedCount === selectionSummary.count
+                ? "Estimación disponible"
+                : `${selectionSummary.estimatedCount}/${selectionSummary.count} con estimación`}
+            </Badge>
+          </div>
+          <div className="panel-body">
+            <div className="dashboard-split">
+              <ComparisonBar
+                originalBytes={selectionSummary.totalOrig}
+                finalBytes={selectionSummary.totalEstimated}
+                labelOriginal="Tamaño original seleccionado"
+                labelFinal="Tamaño estimado tras compresión"
+              />
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  justifyContent: "space-between",
+                  gap: 12,
+                }}
+              >
+                <div className="kpi-grid" style={{ gridTemplateColumns: "repeat(2, 1fr)" }}>
+                  <div className="kpi-card" style={{ padding: 14 }}>
+                    <span className="kpi-head">Ahorro estimado</span>
+                    <strong className="kpi-value" style={{ fontSize: 20 }}>
+                      {selectionSummary.estimatedCount > 0
+                        ? formatBytes(selectionSummary.potentialSaved)
+                        : "Pendiente"}
+                    </strong>
+                  </div>
+                  <div className="kpi-card" style={{ padding: 14 }}>
+                    <span className="kpi-head">Reducción estimada</span>
+                    <strong className="kpi-value" style={{ fontSize: 20 }}>
+                      {selectionSummary.potentialPct !== null
+                        ? `${selectionSummary.potentialPct}%`
+                        : "Sin estimar"}
+                    </strong>
+                  </div>
+                </div>
+                <p className="panel-subtitle">
+                  Ejecuta <strong>Simular (Modo 2)</strong> para obtener estimación real en copia
+                  temporal aislada antes de procesar.
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Panel de procesamiento en vivo (/api/batches) */}
+      {(activeBatchId || batchProgress || batchError) && (
+        <section className="panel" aria-label="Estado del procesamiento">
+          <div className="panel-header">
+            <div>
+              <h2 className="panel-title">
+                Procesamiento en Cola{" "}
+                {batchProgress && (
+                  <Badge tone={toneForStatus(batchProgress.status)}>
+                    {statusLabel(batchProgress.status)}
+                  </Badge>
+                )}
+              </h2>
+              <p className="panel-subtitle">
+                Tiempo transcurrido: <strong className="mono">{elapsedSec.toFixed(1)}s</strong> ·
+                Completados:{" "}
+                <strong className="mono">
+                  {batchProgress
+                    ? `${batchProgress.finished_files} / ${batchProgress.total_files}`
+                    : "Iniciando..."}
+                </strong>
+              </p>
+            </div>
+            <div className="toolbar">
+              {activeBatchId ? (
+                <Button variant="danger" size="sm" onClick={() => void handleCancelBatch()}>
+                  Cancelar lote
+                </Button>
+              ) : (
+                <Button variant="primary" size="sm" onClick={onGoToResults}>
+                  Ver resultados validados
+                </Button>
+              )}
+            </div>
+          </div>
+
+          <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            {batchError && (
+              <div className="alert alert-error" role="alert">
+                {batchError}
+              </div>
+            )}
+            <div className="progress-track" role="progressbar" aria-valuenow={batchProgress?.progress_pct ?? 0} aria-valuemin={0} aria-valuemax={100}>
+              <div
+                className="progress-fill"
+                style={{ width: `${batchProgress?.progress_pct ?? 5}%` }}
+              />
+            </div>
+
+            {batchProgress && batchProgress.jobs.length > 0 && (
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Documento</th>
+                      <th>Estado</th>
+                      <th>Técnica</th>
+                      <th>Detalle</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {batchProgress.jobs.map((job) => (
+                      <tr key={job.job_id}>
+                        <td>{job.filename}</td>
+                        <td>
+                          <Badge tone={toneForStatus(job.status)}>
+                            {statusLabel(job.status)}
+                          </Badge>
+                        </td>
+                        <td className="mono" style={{ fontSize: 12 }}>
+                          {job.technique}
+                        </td>
+                        <td style={{ fontSize: 12, color: "var(--color-text-muted)" }}>
+                          {job.error ?? (job.status === "completed" ? "Validado y publicado" : "—")}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* Tabla principal de documentos cargados + acciones */}
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h2 className="panel-title">Documentos Analizados ({documents.length})</h2>
+            <p className="panel-subtitle">
+              Selecciona los archivos compatibles que deseas simular o comprimir
+            </p>
+          </div>
+          <div className="toolbar">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setShowAdvanced((v) => !v)}
+              aria-expanded={showAdvanced}
+            >
+              {showAdvanced ? "Ocultar opciones avanzadas" : "Opciones avanzadas"}
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={selectedIds.size === 0 || simulatingBulk || Boolean(activeBatchId)}
+              onClick={() => void handleSimulateSelected()}
+            >
+              <IconRefresh />
+              <span>{simulatingBulk ? "Simulando..." : "Simular (Modo 2)"}</span>
+            </Button>
+            <Button
+              variant="primary"
+              disabled={selectedIds.size === 0 || Boolean(activeBatchId)}
+              onClick={() => void handleStartCompression()}
+            >
+              <IconCompress />
+              <span>Comprimir ({selectedIds.size})</span>
+            </Button>
+          </div>
+        </div>
+
+        {/* Panel desplegable de opciones (Ley de Hick-Hyman) */}
+        {showAdvanced && (
+          <div
+            style={{
+              padding: "14px 20px",
+              background: "var(--color-bg)",
+              borderBottom: "1px solid var(--color-border)",
+              display: "flex",
+              gap: 20,
+              flexWrap: "wrap",
+              alignItems: "center",
+            }}
+          >
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+              <input
+                type="checkbox"
+                checked={preferences.preserveMetadata}
+                onChange={(e) =>
+                  onUpdatePreferences({ ...preferences, preserveMetadata: e.target.checked })
+                }
+              />
+              Preservar metadatos (EXIF, ICC, propiedades)
+            </label>
+
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+              <input
+                type="checkbox"
+                checked={preferences.allowLossy}
+                onChange={(e) => {
+                  if (e.target.checked) {
+                    setConfirmLossyOpen(true);
+                  } else {
+                    onUpdatePreferences({ ...preferences, allowLossy: false });
+                  }
+                }}
+              />
+              Permitir optimización con pérdida (Lossy)
+            </label>
+
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+              <span>Usuario auditoría:</span>
+              <input
+                className="input"
+                style={{ minHeight: 32, width: 160 }}
+                value={preferences.actor}
+                onChange={(e) =>
+                  onUpdatePreferences({ ...preferences, actor: e.target.value || "local_user" })
+                }
+              />
+            </label>
+          </div>
+        )}
+
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th style={{ width: 40 }}>
+                  <input
+                    type="checkbox"
+                    aria-label="Seleccionar todos los archivos compatibles"
+                    checked={
+                      selectableDocs.length > 0 && selectedIds.size === selectableDocs.length
+                    }
+                    onChange={toggleSelectAll}
+                  />
+                </th>
+                <th>Archivo</th>
+                <th>Formato real</th>
+                <th className="text-right">Original</th>
+                <th className="text-right">Estimado</th>
+                <th className="text-right">Ahorro est.</th>
+                <th>Técnica</th>
+                <th>Riesgo / Confianza</th>
+              </tr>
+            </thead>
+            <tbody>
+              {documents.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="empty-cell">
+                    No hay documentos cargados todavía. Arrastra archivos arriba para detectar su
+                    formato real y analizar su estructura.
+                  </td>
+                </tr>
+              ) : (
+                documents.map((doc) => {
+                  const est = doc.estimate;
+                  const isSimulating = simulatingId === doc.document_id;
+                  return (
+                    <tr key={doc.document_id}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          disabled={!doc.lossless_supported}
+                          checked={selectedIds.has(doc.document_id)}
+                          aria-label={`Seleccionar ${doc.filename}`}
+                          onChange={() => toggleOne(doc.document_id)}
+                        />
+                      </td>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{doc.filename}</div>
+                        {doc.blockers.length > 0 && (
+                          <div style={{ fontSize: 12, color: "var(--color-error)", marginTop: 2 }}>
+                            {doc.blockers[0]}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <span className="mono" style={{ textTransform: "uppercase", fontSize: 12 }}>
+                          {doc.detected_format}
+                        </span>
+                      </td>
+                      <td className="text-right mono">{formatBytes(doc.original_size)}</td>
+                      <td className="text-right mono">
+                        {isSimulating
+                          ? "Simulando..."
+                          : est && est.estimated_size !== null
+                            ? formatBytes(est.estimated_size)
+                            : "Sin estimar"}
+                      </td>
+                      <td className="text-right mono">
+                        {est && est.saved_bytes !== null
+                          ? `${formatBytes(est.saved_bytes)} (${est.reduction_pct ?? 0}%)`
+                          : "—"}
+                      </td>
+                      <td className="mono" style={{ fontSize: 12 }}>
+                        {est?.technique ?? "none"}
+                      </td>
+                      <td>
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                          <Badge tone={toneForStatus(doc.risk_level)}>
+                            {riskLabel(doc.risk_level)}
+                          </Badge>
+                          <Badge tone={toneForStatus(est?.confidence ?? "unknown")}>
+                            {confidenceLabel(est?.confidence ?? "unknown")}
+                          </Badge>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Modal de prevención de errores para Lossy */}
+      <Modal
+        open={confirmLossyOpen}
+        title="Confirmar autorización de modo Lossy"
+        onClose={() => setConfirmLossyOpen(false)}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setConfirmLossyOpen(false)}>
+              Mantener Lossless estricto
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                onUpdatePreferences({ ...preferences, allowLossy: true });
+                setConfirmLossyOpen(false);
+              }}
+            >
+              Autorizar Lossy en esta sesión
+            </Button>
+          </>
+        }
+      >
+        <div className="alert alert-warning">
+          <span>
+            <strong>Advertencia de integridad:</strong> El modo Lossy permite recodificación con
+            pérdida en formatos como JPEG, MP3/AAC o Video. Los archivos originales permanecerán
+            intactos en <code>originals/</code>, pero los resultados optimizados no serán idénticos
+            píxel a píxel.
+          </span>
+        </div>
+        <p style={{ fontSize: 14, color: "var(--color-text-secondary)" }}>
+          Para documentos contables, contratos, planos o archivo legal se recomienda mantener el
+          modo <strong>Lossless estricto</strong>.
+        </p>
+      </Modal>
+    </>
+  );
+}

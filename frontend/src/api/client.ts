@@ -1,0 +1,113 @@
+import type {
+  AuditRecord,
+  BatchProgress,
+  BatchSubmitResponse,
+  DashboardSummary,
+  FormatsResponse,
+  ProcessingResultItem,
+  RegisteredDocument,
+  UploadResponse,
+} from "../types/api";
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, init);
+  if (!response.ok) {
+    let detail = `Error HTTP ${response.status}`;
+    try {
+      const errBody = (await response.json()) as { detail?: string };
+      if (errBody.detail) detail = errBody.detail;
+    } catch {
+      // keep fallback message
+    }
+    throw new Error(detail);
+  }
+  return (await response.json()) as T;
+}
+
+export const apiClient = {
+  getHealth: () => requestJson<{ status: string; app: string }>("/api/health"),
+
+  getDashboard: () => requestJson<DashboardSummary>("/api/dashboard"),
+
+  getDocuments: (limit = 200) =>
+    requestJson<RegisteredDocument[]>(`/api/documents?limit=${limit}`),
+
+  uploadFiles: async (files: File[], actor: string): Promise<UploadResponse> => {
+    const form = new FormData();
+    for (const file of files) {
+      form.append("files", file);
+    }
+    const params = new URLSearchParams({ actor });
+    return requestJson<UploadResponse>(`/api/files/upload?${params.toString()}`, {
+      method: "POST",
+      body: form,
+    });
+  },
+
+  simulateDocument: (documentId: string, actor: string) => {
+    const params = new URLSearchParams({ mode: "simulation", actor });
+    return requestJson<RegisteredDocument>(
+      `/api/files/estimate/${encodeURIComponent(documentId)}?${params.toString()}`,
+      { method: "POST" },
+    );
+  },
+
+  submitBatch: (payload: {
+    document_ids: string[];
+    allow_lossy: boolean;
+    preserve_metadata: boolean;
+    actor: string;
+  }) =>
+    requestJson<BatchSubmitResponse>("/api/batches/submit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  getBatchProgress: (batchId: string) =>
+    requestJson<BatchProgress>(`/api/batches/${encodeURIComponent(batchId)}`),
+
+  cancelBatch: (batchId: string, actor: string) => {
+    const params = new URLSearchParams({ actor });
+    return requestJson<{ batch_id: string; cancelled: boolean }>(
+      `/api/batches/${encodeURIComponent(batchId)}/cancel?${params.toString()}`,
+      { method: "POST" },
+    );
+  },
+
+  getResults: (limit = 200) =>
+    requestJson<ProcessingResultItem[]>(`/api/results?limit=${limit}`),
+
+  getAudit: (filters: {
+    actor?: string;
+    detected_format?: string;
+    outcome?: string;
+    action?: string;
+    limit?: number;
+  }) => {
+    const params = new URLSearchParams();
+    if (filters.actor) params.set("actor", filters.actor);
+    if (filters.detected_format) params.set("detected_format", filters.detected_format);
+    if (filters.outcome) params.set("outcome", filters.outcome);
+    if (filters.action) params.set("action", filters.action);
+    params.set("limit", String(filters.limit ?? 500));
+    return requestJson<AuditRecord[]>(`/api/audit?${params.toString()}`);
+  },
+
+  getFormats: () => requestJson<FormatsResponse>("/api/formats"),
+
+  getDownloadUrl: (jobId: string) =>
+    `/api/results/${encodeURIComponent(jobId)}/download`,
+
+  getAuditExportUrl: (format: "csv" | "json", filters?: {
+    actor?: string;
+    detected_format?: string;
+    outcome?: string;
+  }) => {
+    const params = new URLSearchParams({ format });
+    if (filters?.actor) params.set("actor", filters.actor);
+    if (filters?.detected_format) params.set("detected_format", filters.detected_format);
+    if (filters?.outcome) params.set("outcome", filters.outcome);
+    return `/api/audit/export?${params.toString()}`;
+  },
+};

@@ -17,3 +17,5 @@ data/
 *.db-shm
 *.db-wal
 .env
+frontend/node_modules/
+frontend/.vite/

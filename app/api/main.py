@@ -228,9 +228,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             headers={"Content-Disposition": 'attachment; filename="audit_report.csv"'},
         )
 
-    frontend_dir = Path(__file__).resolve().parents[2] / "frontend"
-    if frontend_dir.is_dir():
-        api.mount("/", StaticFiles(directory=str(frontend_dir), html=True), name="frontend")
+    frontend_root = Path(__file__).resolve().parents[2] / "frontend"
+    frontend_dist = frontend_root / "dist"
+    static_dir = frontend_dist if frontend_dist.is_dir() else frontend_root
+    if static_dir.is_dir():
+        api.mount("/", StaticFiles(directory=str(static_dir), html=True), name="frontend")
 
     return api
 
