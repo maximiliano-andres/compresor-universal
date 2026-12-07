@@ -6,6 +6,7 @@ from pathlib import Path
 
 from app.core.config import Settings
 from app.core.enums import FileCategory
+from app.core.logging import get_logger
 from app.core.models import DetectedFile
 from app.detection.inspectors import (
     InspectionOutcome,
@@ -31,6 +32,8 @@ _TAIL_READ_BYTES = 65_536
 _OLE2_READ_BYTES = 262_144
 _SMALL_FILE_THRESHOLD = 524_288
 
+logger = get_logger(__name__)
+
 
 class FileDetectionEngine:
     """Identifica el formato real de archivos mediante Magic Bytes y análisis estructural.
@@ -49,6 +52,12 @@ class FileDetectionEngine:
         declared_ext = resolved.suffix.lower()
 
         if file_size == 0:
+            logger.warning(
+                "detection_empty_file",
+                module_folder="app/detection",
+                file_path=str(resolved),
+                parent_dir=str(resolved.parent),
+            )
             return DetectedFile(
                 path=resolved,
                 file_size=0,
@@ -72,6 +81,14 @@ class FileDetectionEngine:
             extra_warnings.append(
                 f"Alerta de seguridad: cabecera de ejecutable detectada ({exec_match})."
             )
+            logger.warning(
+                "detection_executable_blocked",
+                module_folder="app/detection",
+                file_path=str(resolved),
+                parent_dir=str(resolved.parent),
+                declared_ext=declared_ext,
+                signature=exec_match,
+            )
             return DetectedFile(
                 path=resolved,
                 file_size=file_size,
@@ -94,6 +111,30 @@ class FileDetectionEngine:
             warnings.append(
                 f"Extensión declarada '{declared_ext}' no coincide con el formato real "
                 f"detectado '{spec.format_id}'."
+            )
+
+        if outcome.is_corrupted or extension_mismatch or outcome.is_encrypted or outcome.is_signed:
+            logger.warning(
+                "detection_flagged_document",
+                module_folder="app/detection",
+                file_path=str(resolved),
+                parent_dir=str(resolved.parent),
+                detected_format=spec.format_id,
+                declared_ext=declared_ext,
+                extension_mismatch=extension_mismatch,
+                is_encrypted=outcome.is_encrypted,
+                is_signed=outcome.is_signed,
+                is_corrupted=outcome.is_corrupted,
+                warnings=warnings,
+            )
+        else:
+            logger.info(
+                "detection_completed",
+                module_folder="app/detection",
+                file_path=str(resolved),
+                parent_dir=str(resolved.parent),
+                detected_format=spec.format_id,
+                file_size=file_size,
             )
 
         return DetectedFile(

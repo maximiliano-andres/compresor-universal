@@ -68,6 +68,11 @@ export function ResultsView({ results, loading, onRefresh }: ResultsViewProps) {
                       <div className="mono" style={{ fontSize: 11, color: "var(--color-text-muted)" }}>
                         {formatDateTime(item.completed_at)}
                       </div>
+                      {item.warnings && item.warnings.length > 0 && !item.downloadable && (
+                        <div style={{ fontSize: 12, color: "var(--color-warning)", marginTop: 2 }}>
+                          {item.warnings[0]}
+                        </div>
+                      )}
                     </td>
                     <td>
                       <span className="mono" style={{ textTransform: "uppercase", fontSize: 12 }}>
@@ -180,6 +185,14 @@ export function ResultsView({ results, loading, onRefresh }: ResultsViewProps) {
               </dd>
               <dt>Completado</dt>
               <dd className="mono">{formatDateTime(selectedDetail.completed_at)}</dd>
+              {selectedDetail.warnings && selectedDetail.warnings.length > 0 && (
+                <>
+                  <dt>Observaciones</dt>
+                  <dd style={{ color: "var(--color-warning)" }}>
+                    {selectedDetail.warnings.join(" | ")}
+                  </dd>
+                </>
+              )}
               {selectedDetail.error && (
                 <>
                   <dt>Error</dt>

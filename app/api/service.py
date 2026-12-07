@@ -249,10 +249,13 @@ class CompressorService:
                 db_job.finished_at = finished_at
                 db_job.error_message = outcome.error
 
-                val_report = (
+                val_report: dict[str, Any] = (
                     outcome.validation.model_dump(mode="json")
                     if outcome.validation is not None
                     else {"status": outcome.status}
+                )
+                val_report["warnings"] = (
+                    list(outcome.compression.warnings) if outcome.compression is not None else []
                 )
                 session.add(
                     ProcessingResultORM(
@@ -417,6 +420,11 @@ class CompressorService:
             )
             results: list[dict[str, Any]] = []
             for res, job, doc in rows:
+                raw_warnings = (
+                    res.validation_report_json.get("warnings", [])
+                    if isinstance(res.validation_report_json, dict)
+                    else []
+                )
                 results.append(
                     {
                         "job_id": job.id,
@@ -434,6 +442,7 @@ class CompressorService:
                         "technique": job.technique,
                         "downloadable": bool(res.output_path and Path(res.output_path).is_file()),
                         "completed_at": res.completed_at.isoformat(),
+                        "warnings": list(raw_warnings),
                         "error": job.error_message,
                     }
                 )

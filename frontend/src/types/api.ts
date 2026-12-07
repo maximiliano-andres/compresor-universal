@@ -82,6 +82,7 @@ export interface BatchJobDetail {
   status: string;
   technique: string;
   retry_count: number;
+  warnings?: string[];
   error: string | null;
 }
 
@@ -112,6 +113,7 @@ export interface ProcessingResultItem {
   technique: string;
   downloadable: boolean;
   completed_at: string;
+  warnings?: string[];
   error: string | null;
 }
 

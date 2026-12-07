@@ -11,7 +11,10 @@ from typing import Any
 import psutil
 
 from app.core.config import Settings
+from app.core.logging import configure_logging, get_logger
 from app.integrity.pipeline import DocumentPipeline
+
+logger = get_logger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +61,11 @@ def execute_worker_task(task: WorkerTask) -> WorkerResult:
     t0 = time.perf_counter()
 
     settings = Settings.model_validate(task.settings_dump)
+    configure_logging(
+        log_level=settings.log_level,
+        json_logs=settings.log_json,
+        log_dir=settings.resolved_logs_dir,
+    )
     pipeline = DocumentPipeline(settings)
 
     outcome = pipeline.process_file(
@@ -87,18 +95,19 @@ def execute_worker_task(task: WorkerTask) -> WorkerResult:
         if outcome.validation is not None
         else outcome.status == "skipped_already_optimal"
     )
-    val_report = (
-        outcome.validation.model_dump(mode="json")
-        if outcome.validation is not None
-        else {"status": outcome.status}
-    )
-
     warnings = list(outcome.compression.warnings) if outcome.compression is not None else []
     if ram_mb > settings.max_ram_per_worker_mb:
         warnings.append(
             f"Advertencia de recursos: RSS del worker ({ram_mb} MB) superó "
             f"el umbral configurado ({settings.max_ram_per_worker_mb} MB)."
         )
+
+    val_report: dict[str, Any] = (
+        outcome.validation.model_dump(mode="json")
+        if outcome.validation is not None
+        else {"status": outcome.status}
+    )
+    val_report["warnings"] = warnings
 
     return WorkerResult(
         job_id=task.job_id,

@@ -34,6 +34,7 @@ class StorageManager:
         self.processed_dir = settings.resolved_processed_dir
         self.db_dir = settings.resolved_db_dir
         self.reports_dir = settings.resolved_reports_dir
+        self.logs_dir = settings.resolved_logs_dir
         self._chunk_bytes = settings.streaming_chunk_bytes
 
     def ensure_directories(self) -> None:
@@ -44,6 +45,7 @@ class StorageManager:
             self.processed_dir,
             self.db_dir,
             self.reports_dir,
+            self.logs_dir,
         ):
             directory.mkdir(parents=True, exist_ok=True)
 

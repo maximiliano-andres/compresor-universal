@@ -22,8 +22,11 @@ from pypdf import PdfReader
 
 from app.core.config import Settings
 from app.core.enums import CompressionMode
+from app.core.logging import get_logger
 from app.core.models import CheckDetail, FileAnalysis, ValidationResult
 from app.storage.manager import StorageManager
+
+logger = get_logger(__name__)
 
 
 class IntegrityValidator:
@@ -160,6 +163,26 @@ class IntegrityValidator:
 
         all_checks = [*binary_checks, *structural_checks, *semantic_checks]
         passed = original_intact and not failures and all(c.passed for c in all_checks)
+
+        if not passed:
+            logger.error(
+                "integrity_validation_failed",
+                module_folder="app/integrity",
+                file_path=str(original_path),
+                parent_dir=str(original_path.parent),
+                detected_format=fmt,
+                original_intact=original_intact,
+                failure_reasons=failures,
+            )
+        else:
+            logger.info(
+                "integrity_validation_passed",
+                module_folder="app/integrity",
+                file_path=str(original_path),
+                parent_dir=str(original_path.parent),
+                detected_format=fmt,
+                checks_count=len(all_checks),
+            )
 
         return ValidationResult(
             passed=passed,

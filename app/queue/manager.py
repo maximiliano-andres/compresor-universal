@@ -314,6 +314,11 @@ class ProcessingQueue:
             jobs_detail: list[dict[str, Any]] = []
             for job, doc in rows:
                 counts[job.status] = counts.get(job.status, 0) + 1
+                job_warnings: list[str] = []
+                if job.result is not None and isinstance(job.result.validation_report_json, dict):
+                    raw_w = job.result.validation_report_json.get("warnings", [])
+                    if isinstance(raw_w, list):
+                        job_warnings = [str(w) for w in raw_w]
                 jobs_detail.append(
                     {
                         "job_id": job.id,
@@ -322,6 +327,7 @@ class ProcessingQueue:
                         "status": job.status,
                         "technique": job.technique,
                         "retry_count": job.retry_count,
+                        "warnings": job_warnings,
                         "error": job.error_message,
                     }
                 )
@@ -381,6 +387,14 @@ class ProcessingQueue:
             job_id=job_id,
             file_path=file_path,
             errors=(error_msg,),
+        )
+        logger.error(
+            "queue_job_failed",
+            module_folder="app/queue",
+            job_id=job_id,
+            document_id=document_id,
+            file_path=file_path,
+            error=error_msg,
         )
 
     def _persist_worker_result(self, res: WorkerResult, *, actor: str) -> None:

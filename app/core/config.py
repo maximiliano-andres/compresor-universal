@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     processed_dir: Path | None = None
     db_dir: Path | None = None
     reports_dir: Path | None = None
+    logs_dir: Path | None = None
 
     # Base de datos (SQLite local por defecto; compatible con PostgreSQL)
     database_url: str | None = None
@@ -100,6 +101,10 @@ class Settings(BaseSettings):
     @property
     def resolved_reports_dir(self) -> Path:
         return (self.reports_dir or (self.data_dir / "reports")).resolve()
+
+    @property
+    def resolved_logs_dir(self) -> Path:
+        return (self.logs_dir or (self.data_dir / "logs")).resolve()
 
     @property
     def resolved_database_url(self) -> str:

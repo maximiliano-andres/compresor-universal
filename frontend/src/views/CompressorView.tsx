@@ -500,7 +500,12 @@ export function CompressorView({
                           {job.technique}
                         </td>
                         <td style={{ fontSize: 12, color: "var(--color-text-muted)" }}>
-                          {job.error ?? (job.status === "completed" ? "Validado y publicado" : "—")}
+                          {job.error ??
+                            (job.warnings && job.warnings.length > 0
+                              ? job.warnings[0]
+                              : job.status === "completed"
+                                ? "Validado y publicado"
+                                : "—")}
                         </td>
                       </tr>
                     ))}

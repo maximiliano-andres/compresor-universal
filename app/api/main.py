@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -15,9 +16,11 @@ from pydantic import BaseModel, Field
 from app.api.service import CompressorService
 from app.compression.audio.adapter import AudioCompressorAdapter
 from app.core.config import Settings
-from app.core.logging import configure_logging
+from app.core.logging import configure_logging, get_logger
 from app.detection.signatures import FORMAT_CATALOG
 from app.reporting.exporter import export_audit_to_csv, export_audit_to_json
+
+logger = get_logger(__name__)
 
 
 class ProcessRequestBody(BaseModel):
@@ -32,7 +35,11 @@ class ProcessRequestBody(BaseModel):
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Construye la aplicación FastAPI con su servicio y frontend estático."""
     cfg = settings or Settings()
-    configure_logging(log_level=cfg.log_level, json_logs=cfg.log_json)
+    configure_logging(
+        log_level=cfg.log_level,
+        json_logs=cfg.log_json,
+        log_dir=cfg.resolved_logs_dir,
+    )
     service = CompressorService(cfg)
 
     api = FastAPI(
@@ -45,6 +52,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @api.get("/api/health")
     def health() -> dict[str, str]:
         return {"status": "ok", "app": cfg.app_name}
+
+    @api.get("/api/logs")
+    def read_logs(
+        source: str = Query(default="all", pattern="^(all|errors)$"),
+        limit: int = Query(default=200, ge=1, le=2000),
+    ) -> dict[str, Any]:
+        log_file = (
+            cfg.resolved_logs_dir / "errors.log"
+            if source == "errors"
+            else cfg.resolved_logs_dir / "compressor.log"
+        )
+        entries: list[dict[str, Any]] = []
+        if log_file.is_file():
+            raw_lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
+            for line in reversed(raw_lines[-limit:]):
+                if not line.strip():
+                    continue
+                try:
+                    entries.append(json.loads(line))
+                except json.JSONDecodeError:
+                    entries.append({"raw": line})
+        return {
+            "source": source,
+            "log_file": str(log_file),
+            "count": len(entries),
+            "entries": entries,
+        }
 
     @api.get("/api/formats")
     def list_formats() -> dict[str, Any]:
@@ -108,6 +142,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             except HTTPException:
                 raise
             except Exception as exc:
+                logger.error(
+                    "api_file_upload_failed",
+                    module_folder="app/api",
+                    filename=safe_name,
+                    error=str(exc),
+                )
                 errors.append({"filename": safe_name, "error": str(exc)})
             finally:
                 await upload.close()
