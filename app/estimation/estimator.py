@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import gzip
-import json
 import re
 import time
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
 
+from app.core import json_fast
 from app.core.config import Settings
 from app.core.enums import ConfidenceLevel, EstimationMode, RiskLevel, SupportStatus
 from app.core.exceptions import OriginalIntegrityError
@@ -287,10 +287,8 @@ class CompressionEstimator:
         fmt = analysis.detected_file.detected_format
 
         if fmt == "json":
-            raw = original_path.read_text(encoding="utf-8-sig")
-            parsed = json.loads(raw)
-            minified = json.dumps(parsed, separators=(",", ":"), ensure_ascii=False)
-            staged_output.write_text(minified, encoding="utf-8")
+            parsed = json_fast.loads(original_path.read_bytes())
+            staged_output.write_bytes(json_fast.dumps_bytes(parsed))
             return staged_output
 
         if fmt in {"xml", "svg"}:

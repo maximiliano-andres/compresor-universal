@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -15,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from app.api.service import CompressorService
 from app.compression.audio.adapter import AudioCompressorAdapter
+from app.core import json_fast
 from app.core.config import Settings
 from app.core.logging import configure_logging, get_logger
 from app.detection.signatures import FORMAT_CATALOG
@@ -70,8 +70,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if not line.strip():
                     continue
                 try:
-                    entries.append(json.loads(line))
-                except json.JSONDecodeError:
+                    entries.append(json_fast.loads(line))
+                except json_fast.JSONDecodeError:
                     entries.append({"raw": line})
         return {
             "source": source,

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import csv
 import io
-import json
 from typing import Any
+
+from app.core import json_fast
 
 _AUDIT_CSV_FIELDS = (
     "operation_id",
@@ -39,5 +40,5 @@ def export_audit_to_csv(records: list[dict[str, Any]]) -> str:
 
 
 def export_audit_to_json(records: list[dict[str, Any]]) -> str:
-    """Serializa registros de auditoría en JSON estructurado."""
-    return json.dumps(records, indent=2, ensure_ascii=False)
+    """Serializa registros de auditoría en JSON estructurado usando orjson (Rust)."""
+    return json_fast.dumps_str(records, indent=True)

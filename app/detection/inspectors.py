@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import csv
 import io
-import json
 import re
 import zipfile
 from dataclasses import dataclass
@@ -12,6 +11,7 @@ from pathlib import Path
 
 from defusedxml import ElementTree as DefusedET
 
+from app.core import json_fast
 from app.core.exceptions import PathTraversalError, ZipBombError
 from app.security.guard import SecurityGuard
 
@@ -347,13 +347,11 @@ def inspect_text_format(
 
     # JSON / glTF
     if stripped[0] in "{[":
-        payload = (
-            full_file_if_small.decode("utf-8-sig", errors="strict")
-            if full_file_if_small
-            else stripped
+        payload_data: bytes | str = (
+            full_file_if_small if full_file_if_small is not None else stripped
         )
         try:
-            parsed = json.loads(payload)
+            parsed = json_fast.loads(payload_data)
             if (
                 isinstance(parsed, dict)
                 and isinstance(parsed.get("asset"), dict)
@@ -362,7 +360,7 @@ def inspect_text_format(
             ):
                 return InspectionOutcome(format_id="gltf")
             return InspectionOutcome(format_id="json")
-        except (json.JSONDecodeError, ValueError):
+        except (json_fast.JSONDecodeError, ValueError):
             pass
 
     # EML (RFC 5322: al menos 2 cabeceras estándar en la parte superior)

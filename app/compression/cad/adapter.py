@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import struct
 import time
 from pathlib import Path
 
 from app.compression.base import BaseCompressorAdapter
+from app.core import json_fast
 from app.core.enums import CompressionMode
 from app.core.models import CompressionRequest, CompressionResult
 
@@ -95,9 +95,8 @@ class CadAnd3DCompressorAdapter(BaseCompressorAdapter):
 
     @staticmethod
     def _optimize_gltf(src: Path, dst: Path) -> None:
-        parsed = json.loads(src.read_text(encoding="utf-8-sig"))
-        compact = json.dumps(parsed, separators=(",", ":"), ensure_ascii=False)
-        dst.write_text(compact, encoding="utf-8")
+        parsed = json_fast.loads(src.read_bytes())
+        dst.write_bytes(json_fast.dumps_bytes(parsed))
 
     @staticmethod
     def _optimize_glb(src: Path, dst: Path) -> None:
@@ -117,8 +116,8 @@ class CadAnd3DCompressorAdapter(BaseCompressorAdapter):
         json_bytes = raw[20 : 20 + json_len]
         remainder = raw[20 + json_len :]
 
-        parsed = json.loads(json_bytes.decode("utf-8"))
-        compact = json.dumps(parsed, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        parsed = json_fast.loads(json_bytes)
+        compact = json_fast.dumps_bytes(parsed)
         # Especificación glTF 2.0: chunk JSON debe alinearse a 4 bytes con espacios (0x20)
         pad = (4 - (len(compact) % 4)) % 4
         compact_padded = compact + (b" " * pad)

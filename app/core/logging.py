@@ -11,6 +11,8 @@ from typing import Any
 
 import structlog
 
+from app.core.json_fast import structlog_serializer
+
 _MAX_LOG_BYTES = 10 * 1024 * 1024  # 10 MB por archivo
 _BACKUP_COUNT = 5
 
@@ -193,11 +195,11 @@ def configure_logging(
     )
 
     console_renderer: Any = (
-        structlog.processors.JSONRenderer(ensure_ascii=False)
+        structlog.processors.JSONRenderer(serializer=structlog_serializer)
         if json_logs
         else structlog.dev.ConsoleRenderer(colors=sys.stdout.isatty())
     )
-    json_renderer = structlog.processors.JSONRenderer(ensure_ascii=False)
+    json_renderer = structlog.processors.JSONRenderer(serializer=structlog_serializer)
 
     console_formatter = structlog.stdlib.ProcessorFormatter(
         foreign_pre_chain=shared_processors,

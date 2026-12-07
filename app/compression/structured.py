@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import json
 import re
 import time
 
 from defusedxml import ElementTree as DefusedET
 
 from app.compression.base import BaseCompressorAdapter
+from app.core import json_fast
 from app.core.enums import CompressionMode
 from app.core.models import CompressionRequest, CompressionResult
 
@@ -33,11 +33,9 @@ class StructuredTextCompressorAdapter(BaseCompressorAdapter):
 
         try:
             if fmt == "json":
-                raw = request.input_path.read_text(encoding="utf-8-sig")
-                parsed = json.loads(raw)
-                compact = json.dumps(parsed, separators=(",", ":"), ensure_ascii=False)
-                request.output_path.write_text(compact, encoding="utf-8")
-                algo = "json_safe_minify"
+                parsed = json_fast.loads(request.input_path.read_bytes())
+                request.output_path.write_bytes(json_fast.dumps_bytes(parsed))
+                algo = "json_orjson_safe_minify"
             elif fmt in {"xml", "svg"}:
                 raw_bytes = request.input_path.read_bytes()
                 # Parseo seguro con defusedxml contra XXE y Billion Laughs

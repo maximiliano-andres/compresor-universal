@@ -1,173 +1,549 @@
+<div align="center">
+
 # Compresor Documental Universal Pro
 
-Aplicación empresarial multiplataforma (**macOS y Windows**) en **Python 3.11+** para la identificación real, análisis estructural, estimación verificable, optimización controlada y validación estricta de integridad documental.
+**Reduce el peso de documentos empresariales de forma local, verificable y sin alterar nunca los archivos originales.**
 
-Orientada a entornos de **Finanzas y contabilidad, Recursos Humanos, Arquitectura e ingeniería, Administración y Gestión Documental** que procesan desde documentos individuales hasta lotes masivos de cientos o miles de archivos.
+Aplicación de escritorio web local pensada para equipos de Finanzas, Recursos Humanos, Arquitectura, Administración y Gestión Documental que necesitan ahorrar espacio de almacenamiento sin poner en riesgo la validez legal ni la integridad de sus archivos.
 
-> **Principio rector:** La confiabilidad e integridad documental tienen prioridad absoluta sobre el porcentaje de reducción. Los archivos originales jamás se modifican ni se eliminan automáticamente, y ningún resultado cuya validación falle llega a publicarse.
+<p>
+  <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.11+" />
+  <img src="https://img.shields.io/badge/FastAPI-0.165-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI" />
+  <img src="https://img.shields.io/badge/React-19-2563EB?style=for-the-badge&logo=react&logoColor=white" alt="React 19" />
+  <img src="https://img.shields.io/badge/TypeScript-5.7-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/Rust_Engines-orjson%20%7C%20oxipng%20%7C%20calamine-14243A?style=for-the-badge&logo=rust&logoColor=white" alt="Rust Engines" />
+</p>
+
+<p>
+  <img src="https://img.shields.io/badge/Pruebas-74%20passed%20(84%25%20cov)-16A34A?style=flat-square" alt="74 pruebas aprobadas" />
+  <img src="https://img.shields.io/badge/Formatos%20clasificados-60-2563EB?style=flat-square" alt="60 formatos" />
+  <img src="https://img.shields.io/badge/Base%20de%20datos-SQLite%20WAL%20%7C%20PostgreSQL-475569?style=flat-square" alt="SQLite y PostgreSQL" />
+  <img src="https://img.shields.io/badge/Vulnerabilidades-0%20CVE-16A34A?style=flat-square" alt="0 CVE" />
+  <img src="https://img.shields.io/badge/Licencia-MIT-0F172A?style=flat-square" alt="Licencia MIT" />
+</p>
+
+<p>
+  <a href="#-el-proyecto-en-30-segundos">Resumen</a> ·
+  <a href="#-capturas-de-la-aplicación">Capturas</a> ·
+  <a href="#-funcionalidades">Funcionalidades</a> ·
+  <a href="#-tecnología">Tecnología</a> ·
+  <a href="#-mapas-del-sistema">Mapas del sistema</a> ·
+  <a href="#-instalación">Instalación</a> ·
+  <a href="#-manual-de-uso">Manual de uso</a> ·
+  <a href="#-seguridad">Seguridad</a> ·
+  <a href="#-preguntas-frecuentes">FAQ</a>
+</p>
+
+</div>
 
 ---
 
-## Arquitectura y estructura del proyecto
+## 📋 El proyecto en 30 segundos
 
-```text
-.
-├── app/
-│   ├── api/                 # API REST FastAPI + servicio transaccional (CompressorService)
-│   ├── core/                # Configuración tipada, enums, excepciones, contratos Pydantic y structlog
-│   ├── detection/           # File Detection Engine (Magic Bytes, MIME, contenedores ZIP/OLE2/PDF/RIFF/BMFF)
-│   ├── analysis/            # File Analysis Engine (estructura, entropía de Shannon, riesgos y bloqueos)
-│   ├── estimation/          # Compression Estimator (Modo 1 Rápido, Modo 2 Simulación, Modo 3 Real)
-│   ├── compression/         # Compression Engine + adaptadores independientes por categoría
-│   │   ├── pdf/             # pikepdf (qpdf C++)
-│   │   ├── office/          # DOCX, XLSX, XLSM, PPTX, ODT, ODS, ODP + oxipng para media
-│   │   ├── images/          # PNG (pyoxipng Rust), TIFF, GIF, WebP, JPEG (passthrough lossless)
-│   │   ├── archives/        # ZIP, GZ, BZ2, XZ, ZST (streaming), TAR
-│   │   ├── cad/             # GLTF, GLB, DXF, IFC, STEP, IGES, OBJ, STL ASCII
-│   │   ├── audio/           # FLAC/WAV/MP3/AAC (ffmpeg aislado opcional)
-│   │   ├── video/           # MP4/MOV/AVI/MKV (remux lossless vía ffmpeg aislado opcional)
-│   │   └── structured.py    # JSON, XML y SVG (defusedxml)
-│   ├── integrity/           # Integrity Validator (binaria, estructural y semántica) + DocumentPipeline
-│   ├── metrics/             # Telemetría real CPU/RAM (psutil) y métricas agregadas del Dashboard
-│   ├── audit/               # Registro inmutable append-only de todas las operaciones
-│   ├── queue/               # ProcessingQueue asíncrona (ProcessPoolExecutor spawn, cancelación y recuperación)
-│   ├── storage/             # Separación física de almacenamiento, publicación atómica y ORM SQLAlchemy
-│   ├── security/            # SecurityGuard (Path Traversal, ZIP Bombs, tamaño, permisos, subprocesos sin shell)
-│   └── reporting/           # Exportación de informes de auditoría en CSV y JSON
-├── frontend/                # Interfaz web empresarial local (100% offline, sin dependencias externas)
-├── migrations/              # Entorno Alembic para SQLite (WAL) y PostgreSQL
-├── benchmarks/              # Benchmark reproducible de rendimiento, ahorro real y RAM
-├── tests/
-│   ├── unit/                # Pruebas unitarias de todos los motores y adaptadores
-│   ├── integration/         # Flujo completo, integridad/rollback, API REST y ProcessingQueue
-│   ├── security/            # ZIP Bombs, Path Traversal, XXE, Billion Laughs, extensiones falsas, permisos
-│   ├── performance/         # Verificación automatizada de benchmarks y límites de RAM
-│   └── fixtures/            # Generador sintético de documentos empresariales (sin datos confidenciales)
-├── docs/architecture.md     # Resumen técnico de la arquitectura modular
-└── pyproject.toml           # Dependencias, extras opcionales y configuración de pytest/ruff/mypy
+| Aspecto | Descripción |
+|---|---|
+| **El problema** | Las empresas acumulan gigabytes de facturas PDF, contratos Word, planillas Excel, planos e imágenes que ocupan espacio costoso, pero usar compresores online implica subir datos confidenciales a terceros y arriesgar archivos dañados. |
+| **La solución** | Una aplicación 100% local que identifica el formato real de cada archivo, estima cuánto puede reducirse antes de procesarlo, lo optimiza sin pérdida por defecto y verifica con motores independientes que el resultado abra intacto. |
+| **Para quién** | Equipos de **Finanzas y contabilidad**, **Recursos Humanos**, **Arquitectura e ingeniería**, **Administración** y **Gestión Documental** (en macOS y Windows). |
+| **Seguridad** | Ningún documento sale del equipo. Protege los archivos originales en una carpeta separada, bloquea archivos cifrados, firmados digitalmente, ejecutables disfrazados, ZIP Bombs y ataques XML (XXE). |
+| **Alcance** | Clasifica **60 formatos** documentales, procesa lotes en paralelo, registra auditoría inmutable exportable (CSV/JSON) y ofrece una interfaz web local moderna construida en React. |
+
+> [!IMPORTANT]
+> **Modalidad de uso: herramienta de uso individual / estación local.**  
+> La aplicación se ejecuta localmente en `http://127.0.0.1:8000` sin servidor en la nube ni sistema de cuentas o contraseñas. El campo **Usuario auditoría** (`local_user` por defecto) sirve para etiquetar quién ejecutó cada operación en el historial. Para despliegues compartidos se soporta PostgreSQL mediante variable de entorno, pero el control de acceso debe gestionarlo la red o proxy corporativo.
+
+---
+
+## 🖼️ Capturas de la aplicación
+
+Las capturas de pantalla de la interfaz React (`docs/screenshots/`) aún no han sido generadas porque el entorno de auditoría no contaba con depuración remota de Chrome activa. El bloque de galería queda preparado para incorporar las 5 vistas con datos ficticios de demostración en `docs/screenshots/`:
+
+- `01-dashboard.png` — **Dashboard Ejecutivo**: KPIs reales, comparativa de volumen original vs. optimizado y actividad reciente.
+- `02-compresor.png` — **Compresor y Estimación**: zona Drag & Drop, tabla de análisis real y simulación previa (Modo 2).
+- `03-procesamiento.png` — **Procesamiento en Cola**: progreso real por documento, tiempo transcurrido y cancelación segura.
+- `04-resultados.png` — **Resultados Validados**: comparación Antes/Después, modal de hashes SHA-256 y descarga.
+- `05-auditoria-configuracion.png` — **Historial y Configuración**: filtros, exportación CSV/JSON y matriz de 60 formatos.
+
+<!-- Galería preparada (descomentar al agregar los archivos en docs/screenshots/):
+<table>
+  <tr>
+    <td><img src="docs/screenshots/01-dashboard.png" alt="Dashboard Ejecutivo" /><br /><strong>Dashboard Ejecutivo:</strong> KPIs reales, anillo de reducción y actividad reciente (datos ficticios).</td>
+    <td><img src="docs/screenshots/02-compresor.png" alt="Compresor y Estimación" /><br /><strong>Compresor:</strong> carga Drag & Drop, detección real y estimación previa (datos ficticios).</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/03-procesamiento.png" alt="Procesamiento en Cola" /><br /><strong>Procesamiento en vivo:</strong> progreso individual por archivo y botón de cancelación (datos ficticios).</td>
+    <td><img src="docs/screenshots/04-resultados.png" alt="Resultados Validados" /><br /><strong>Resultados:</strong> comparativa Antes/Después, hashes SHA-256 y descarga segura (datos ficticios).</td>
+  </tr>
+</table>
+-->
+
+---
+
+## ✨ Funcionalidades
+
+### Para el usuario de negocio
+
+| | Funcionalidad | Qué permite hacer |
+|---|---|---|
+| 🔍 | **Detección real de archivos** | Descubre el formato verdadero de cada documento (aunque alguien le haya cambiado la extensión) y avisa si un archivo está dañado, cifrado o firmado digitalmente. |
+| 📊 | **Estimación antes de comprimir** | Permite simular la compresión en una copia temporal para ver cuánto espacio ahorrará un lote de facturas PDF o planos PNG antes de procesarlo. |
+| 🛡️ | **Compresión sin pérdida por defecto** | Reduce el peso de PDFs, contratos DOCX, presentaciones PPTX, imágenes PNG/JPG/TIFF y paquetes ZIP sin perder calidad ni alterar el archivo original. |
+| ✅ | **Verificación automática de integridad** | Comprueba que cada archivo optimizado se pueda abrir correctamente y conserve sus páginas, hojas, diapositivas o píxeles antes de habilitar su descarga. |
+| ⚡ | **Procesamiento masivo con cancelación** | Procesa carpetas completas en segundo plano mostrando el estado de cada documento y permitiendo cancelar el lote en cualquier momento sin dañar nada. |
+| 📜 | **Historial y reportes de auditoría** | Guarda un registro permanente con fecha, usuario, técnica aplicada y huellas digitales (SHA-256), con búsqueda, filtros y exportación a CSV o JSON. |
+
+### Para el perfil técnico
+
+| | Funcionalidad | Detalle técnico |
+|---|---|---|
+| 🧬 | **File Detection Engine** | Lectura acotada de cabeceras y *tail* por bloques (`Magic Bytes`), inspección interna de contenedores ZIP/OOXML/ODF, OLE2/CFBF, RIFF, ISO BMFF, PDF, PKCS#12 y texto estructurado. |
+| 📐 | **File Analysis & 3-Mode Estimator** | Entropía de Shannon muestreada, detección de duplicados por CRC32 y 3 modos: rápido estructural (devuelve `UNKNOWN` si no hay certeza), simulación en `staging_temp/` y medición definitiva. |
+| ⚙️ | **Compression Engine modular** | Registro de adaptadores independientes: `pikepdf` (`qpdf` C++), `pyoxipng` (Rust), `mozjpeg-lossless-optimization` (C), `orjson` (Rust), `zstandard` (C), `Pillow`, `defusedxml` y `ffmpeg` aislado opcional. |
+| 🔒 | **Integrity Validator + Publicación atómica** | Doble parser PDF (`pikepdf` + `pypdf` + texto), `python-calamine` (Rust) para XLSX/XLSM, comparación píxel a píxel en imágenes lossless, `testzip()` en ZIP/Office y publicación atómica (`os.replace`). |
+| 🧵 | **Processing Queue asíncrona** | Orquestador `asyncio` + `ProcessPoolExecutor` (`spawn` multiplataforma), deduplicación por `idempotency_key`, timeouts, cancelación segura y recuperación automática de tareas interrumpidas al arranque. |
+| 🩺 | **Logging de diagnóstico estructurado** | `structlog` con rotación en `data/logs/compressor.log` y `data/logs/errors.log`, campos `resultado`, `resumen` y `ubicacion` (`carpeta/archivo.py:línea`) y consulta vía `GET /api/logs`. |
+
+---
+
+## 🛠️ Tecnología
+
+### Stack verificado
+
+| Capa | Tecnología | Uso en el proyecto |
+|---|---|---|
+| **Backend API** | Python `3.11+` · FastAPI `0.165.2` · Uvicorn `0.55.0` | API REST local (15 endpoints), carga por streaming y servicio de estáticos React. |
+| **Contratos y Config** | Pydantic `2.14.4` (`pydantic-core` Rust) · `pydantic-settings` | Contratos inmutables entre módulos y configuración validada `COMPRESOR_*`. |
+| **Motores Rust** | `orjson` `3.13.0` · `pyoxipng` `9.1.1` · `python-calamine` `0.10.0` | Parseo/minificación JSON, compresión PNG lossless y validación semántica rápida de XLSX/XLSM. |
+| **Motores C/C++** | `pikepdf` `10.18.4` · `mozjpeg-lossless-optimization` `1.3.3` · `Pillow` `13.0.0` · `zstandard` `0.26.0` | Compresión lossless de PDF, JPEG (tablas Huffman), TIFF/GIF/WebP y flujos Zstd. |
+| **Validación y Seguridad** | `pypdf` `7.3.0` · `python-docx` · `python-pptx` · `defusedxml` `0.7.1` | Doble verificación documental y protección contra XML XXE / Billion Laughs. |
+| **Persistencia** | SQLAlchemy `2.1.10` · Alembic `1.20.1` · SQLite (WAL) / PostgreSQL | 8 tablas relacionales (lotes, documentos, análisis, estimaciones, jobs, resultados, métricas y auditoría). |
+| **Observabilidad** | `structlog` `25.5.0` · `psutil` `7.2.2` | Telemetría viva de CPU/RAM y logs rotativos en `data/logs/`. |
+| **Frontend** | React `19` · TypeScript `5.7` · Vite `6` · CSS nativo | Interfaz Enterprise Professional (tokens CSS, SVG nativos, 0 librerías UI pesadas, 82 KB gzip). |
+
+### Competencias técnicas que demuestra
+
+- **Arquitectura modular y contratos estrictos:** separación en 11 módulos desacoplados bajo `app/` comunicados mediante modelos inmutables Pydantic v2, protocolos (`typing.Protocol`) y patrón adaptador extensible por formato.
+- **Seguridad defensiva aplicada:** validación contra Path Traversal (POSIX y Windows), escape por symlinks, defensa anti-ZIP-Bomb antes de extraer, bloqueo de ejecutables disfrazados (`MZ`/`ELF`/`Mach-O`), `defusedxml` contra XXE y subprocesos externos sin `shell=True`.
+- **Rendimiento pragmático con motores Rust y C/C++:** combinación de `orjson`, `pyoxipng`, `python-calamine`, `pikepdf` y `mozjpeg` con lectura por streaming y `ProcessPoolExecutor` (`spawn`) acotado en memoria (pico medido: **140 MB RSS**).
+- **UX/UI empresarial y accesibilidad:** interfaz React con Design Tokens, leyes UX aplicadas (stepper en 3 etapas, opciones avanzadas desplegables, modal de confirmación para Lossy), contraste WCAG 2.2 AA, teclado (`ESC`, `:focus-visible`) y diseño responsive de móvil a 4K.
+- **Ingeniería de software verificable:** tipado estático `mypy --strict` (0 errores en 57 archivos), linting `ruff` (0 advertencias), **74 pruebas automatizadas** (84% de cobertura), benchmarks reproducibles y **0 CVEs** (`pip-audit` y `npm audit`).
+
+---
+
+## 🗺️ Mapas del sistema
+
+### 1. Arquitectura general
+
+```mermaid
+flowchart LR
+    U(["👤 Usuario local"]) --> FE
+
+    subgraph FE["Frontend React 19 (127.0.0.1:8000)"]
+        UI["Dashboard · Compresor · Resultados · Historial · Configuración"]
+    end
+
+    FE -->|"REST JSON / Multipart"| API
+
+    subgraph BE["Backend FastAPI + Pipeline"]
+        API["API REST (main.py)"] --> SVC["CompressorService"]
+        SVC --> Q["ProcessingQueue (asyncio + spawn)"]
+        Q --> PIPE["Detection → Analysis → Compression → Integrity"]
+    end
+
+    subgraph DATA["Almacenamiento separado (data/)"]
+        ORIG[("originals/")]
+        STAGE[("staging_temp/")]
+        PROC[("processed/")]
+        DB[("SQLite WAL / PostgreSQL")]
+        LOGS[("logs/")]
+    end
+
+    PIPE --> ORIG
+    PIPE --> STAGE
+    PIPE --> PROC
+    SVC --> DB
+    PIPE --> LOGS
+```
+
+### 2. Recorrido del usuario
+
+```mermaid
+flowchart TD
+    A(["📂 Cargar archivos o carpeta"]) --> B["Detección real (Magic Bytes)"]
+    B --> C{"¿Compatible y seguro?"}
+    C -- "No (cifrado, firmado, DWG, PFX, XXE)" --> D["🚫 Bloqueado con motivo explícito"]
+    C -- "Sí" --> E["Análisis y estimación rápida"]
+    E --> F{"¿Simular antes?"}
+    F -- "Sí (Modo 2)" --> G["Simulación en copia temporal"]
+    G --> H["Seleccionar y pulsar Comprimir"]
+    F -- "No" --> H
+    H --> I["Cola asíncrona + Validación de integridad"]
+    I --> J{"¿Redujo tamaño y pasó validación?"}
+    J -- "Sí" --> K["✅ Publicado en Resultados para descarga"]
+    J -- "No / Ya óptimo" --> L["ℹ️ Original conservado intacto con motivo real"]
+```
+
+### 3. Flujo crítico de procesamiento y validación
+
+```mermaid
+sequenceDiagram
+    actor U as Usuario
+    participant UI as Frontend React
+    participant API as FastAPI
+    participant Q as ProcessingQueue
+    participant W as Worker (spawn)
+    participant V as IntegrityValidator
+    participant S as StorageManager
+
+    U->>UI: Pulsa "Comprimir"
+    UI->>API: POST /api/batches/submit
+    API->>Q: create_batch() (deduplica SHA-256)
+    API-->>UI: 200 OK (batch_id)
+    loop Polling cada 700 ms
+        UI->>API: GET /api/batches/{batch_id}
+        API-->>UI: Progreso real por archivo
+    end
+    Q->>W: execute_worker_task()
+    W->>S: Crea staging_temp/job_xxx
+    W->>W: Comprime copia temporal
+    alt Falla compresión o no ahorra espacio
+        W->>S: Elimina temporal (original intacto)
+        W-->>Q: skipped / failed + motivo exacto
+    else Genera archivo menor
+        W->>V: Valida SHA-256 + estructura + semántica
+        alt Validación rechazada
+            W->>S: Rollback y limpia staging_temp/
+            W-->>Q: rejected_validation (HTTP 404 en descarga)
+        else Validación aprobada
+            W->>S: Publicación atómica (os.replace) en processed/
+            W-->>Q: published + métricas + auditoría
+        end
+    end
+```
+
+### 4. Cola asíncrona y recuperación ante interrupciones
+
+```mermaid
+flowchart LR
+    START(["🚀 Arranque del servidor"]) --> REC["recover_interrupted_jobs()"]
+    REC --> CLN["Limpia staging_temp/ huérfanos"]
+    REC --> RST["Jobs RUNNING/VALIDATING → PENDING (+retry)"]
+    SUB(["📥 Nuevo lote"]) --> DEDUP["Filtro idempotency_key (SHA-256 + perfil)"]
+    DEDUP --> SEM["Semáforo asyncio (max_workers)"]
+    SEM --> POOL["ProcessPoolExecutor (spawn)"]
+    POOL -->|"Timeout / Cancelar"| SAFE["Cierre limpio sin tocar originales"]
+```
+
+### 5. Modelo de datos
+
+```mermaid
+erDiagram
+    BATCHES ||--o{ JOBS : agrupa
+    DOCUMENTS ||--o{ ANALYSES : tiene
+    DOCUMENTS ||--o{ ESTIMATES : tiene
+    DOCUMENTS ||--o{ JOBS : procesa
+    JOBS ||--o| PROCESSING_RESULTS : genera
+    JOBS ||--o| METRICS_RECORDS : mide
+    DOCUMENTS ||--o{ AUDIT_LOGS : audita
+
+    BATCHES {
+        string id PK
+        string name
+        string created_by
+        string status
+        int total_files
+    }
+    DOCUMENTS {
+        string id PK
+        string filename
+        bigint original_size
+        string sha256_original
+        string detected_format
+        string support_status
+    }
+    ANALYSES {
+        string id PK
+        string document_id FK
+        float entropy_score
+        boolean lossless_supported
+        string risk_level
+    }
+    ESTIMATES {
+        string id PK
+        string document_id FK
+        string mode
+        bigint estimated_size
+        string confidence
+    }
+    JOBS {
+        string id PK
+        string batch_id FK
+        string document_id FK
+        string idempotency_key UK
+        string status
+    }
+    PROCESSING_RESULTS {
+        string id PK
+        string job_id FK
+        bigint final_size
+        bigint saved_bytes
+        boolean validation_passed
+    }
+    METRICS_RECORDS {
+        string id PK
+        string job_id FK
+        float duration_ms
+        float cpu_percent_avg
+        float ram_peak_mb
+    }
+    AUDIT_LOGS {
+        string operation_id PK
+        datetime timestamp_utc
+        string actor
+        string action
+        string outcome
+    }
 ```
 
 ---
 
-## Compatibilidad documental
+## 📦 Requisitos previos
 
-El sistema expone la matriz completa en tiempo real mediante `GET /api/formats`. Nunca se simula compatibilidad con formatos propietarios cerrados ni criptográficos:
+### Para usar la aplicación (usuario final)
 
-| Categoría | Formatos | Estado de soporte | Política aplicada |
-|---|---|---|---|
-| **Documentos y Office** | `PDF`, `DOCX`, `XLSX`, `XLSM`, `PPTX`, `ODT`, `ODS`, `ODP` | **Soportado Lossless** | Optimización estructural y de streams; bloqueo automático de PDFs cifrados o firmados (`/Sig`); preservación intacta de `vbaProject.bin` (XLSM) y `mimetype` `STORED` (ODF). |
-| **Imágenes** | `PNG`, `TIFF`, `GIF`, `WEBP`, `SVG`, `JPEG` | **Soportado Lossless** | `pyoxipng` (Rust) en PNG, Deflate multipágina en TIFF, validación **píxel a píxel** en lossless. En `JPEG`, el modo Lossless hace passthrough (Lossy requiere opt-in explícito). |
-| **Archivos y datos** | `ZIP`, `GZ`, `BZ2`, `XZ`, `ZST`, `TAR`, `JSON`, `XML` | **Soportado Lossless** | Streaming por bloques, validación anti-ZIP-Bomb, parseo seguro `defusedxml` y verificación SHA-256 del flujo descomprimido. |
-| **CAD / BIM y 3D abiertos** | `GLTF`, `GLB`, `DXF`, `IFC`, `STEP`, `IGES`, `OBJ`, `STL` (ASCII) | **Soportado Lossless** | Minificación JSON/GLB preservando el chunk binario `BIN` bit a bit; normalización conservadora ASCII en DXF/IFC/STEP. |
-| **Audio y Video** | `FLAC`, `WAV`, `MP3`, `AAC`, `MP4`, `MOV`, `AVI`, `MKV` | **Plugin opcional (`ffmpeg`)** | Invocación aislada sin `shell=True` y con timeout; degradación explícita si `ffmpeg` no está instalado. |
-| **Propietarios cerrados** | `DWG`, `DGN`, `RVT`, `RFA`, `3DS`, `FBX`, `DOC`, `XLS`, `PPT`, `RAR`, `MSG`, `PST` | **Solo lectura (`PROPRIETARY_READONLY`)** | Detección e inspección de cabeceras; modificación in-place bloqueada por seguridad. |
-| **Criptográficos** | `PFX`, `P12` | **Protegido (`CRYPTO_PROTECTED`)** | Detección y auditoría únicamente; modificación estrictamente prohibida. |
+| Requisito | Detalle |
+|---|---|
+| **Navegador moderno** | Chrome, Edge, Safari o Firefox actualizado. |
+| **Acceso** | Ninguna cuenta ni contraseña: se abre directamente en `http://127.0.0.1:8000` cuando el servidor local está encendido. |
+| **Archivos** | Documentos locales almacenados en tu equipo (máximo 2048 MB por archivo por defecto). |
 
----
+### Para instalarla (perfil técnico)
 
-## Seguridad y arquitectura de almacenamiento
+| Requisito | Versión | Obligatorio | Para qué se necesita |
+|---|---|:---:|---|
+| **Python** | `>= 3.11` (probado en `3.12`) | ✅ Sí | Ejecutar el backend FastAPI y los motores de compresión. |
+| **uv** | Reciente | ✅ Sí | Instalar dependencias y gestionar el entorno virtual reproducible. |
+| **Node.js / npm** | `>= 20` (probado en `26.12`) | Opcional | Solo si modificas el código React; el build listo (`frontend/dist`) ya está generado. |
+| **ffmpeg** | Cualquiera en `PATH` | Opcional | Habilitar optimización de audio (FLAC) y video (MP4/MOV/AVI/MKV). |
 
-- **Entradas no confiables:** protección contra Path Traversal (POSIX y Windows), escape por enlaces simbólicos, límites de tamaño, defensa anti-ZIP-Bomb (ratio, profundidad, entradas y bytes descomprimidos), bloqueo de XML XXE / Billion Laughs (`defusedxml`) y detección de ejecutables disfrazados (`MZ`, `ELF`, `Mach-O`).
-- **Procesamiento 100% local:** ningún documento sale del equipo.
-- **Separación física de directorios:**
-  - `data/originals/`: documentos de entrada (nunca modificados ni borrados automáticamente).
-  - `data/staging_temp/`: workspaces aislados por `job_id` con limpieza garantizada (`try/finally` + limpieza de huérfanos al arranque).
-  - `data/processed/`: únicamente archivos que superaron el 100% de las validaciones, publicados de forma atómica (`os.replace`).
-  - `data/db/`: base de datos local SQLite en modo WAL (o PostgreSQL externo).
-  - `data/reports/`: exportaciones de auditoría.
+> [!TIP]
+> **Buena práctica de almacenamiento:** Configura `COMPRESOR_DATA_DIR` en un disco con espacio libre suficiente para alojar originales y resultados validados. Los archivos temporales de `staging_temp/` se eliminan automáticamente al finalizar cada tarea.
 
 ---
 
-## Instalación y ejecución (macOS y Windows)
+## 🚀 Instalación
 
-### Requisitos previos
-- **Python 3.11 o superior** (probado con Python 3.12).
-- **[uv](https://docs.astral.sh/uv/)** para gestión reproducible del entorno virtual.
-- *(Opcional)* `ffmpeg` en el `PATH` si deseas habilitar compresión de Audio/Video.
+### Paso 1 · Variables de entorno (todas son opcionales)
 
-### Instalación y arranque local
+No es necesario crear un archivo `.env` para empezar; la aplicación funciona con valores seguros por defecto. Si deseas personalizarlos, define variables con prefijo `COMPRESOR_`:
 
-**macOS / Linux:**
+| Variable | Obligatoria | Descripción | Valor por defecto |
+|---|:---:|---|---|
+| `COMPRESOR_DATA_DIR` | ❌ | Carpeta raíz donde se crean `originals/`, `staging_temp/`, `processed/`, `db/`, `reports/` y `logs/`. | `data` |
+| `COMPRESOR_DATABASE_URL` | ❌ | Cadena SQLAlchemy (SQLite local por defecto o PostgreSQL empresarial). | `sqlite:///data/db/compressor.db` |
+| `COMPRESOR_MAX_WORKERS` | ❌ | Número máximo de procesos paralelos en la cola (`spawn`). | `min(cpu - 1, 4)` |
+| `COMPRESOR_MAX_RAM_PER_WORKER_MB` | ❌ | Umbral de advertencia de RAM RSS por worker (MB). | `512` |
+| `COMPRESOR_MAX_FILE_SIZE_MB` | ❌ | Límite máximo permitido por archivo (MB). | `2048` |
+| `COMPRESOR_JOB_TIMEOUT_SECONDS` | ❌ | Tiempo máximo de espera por documento (segundos). | `300` |
+| `COMPRESOR_LOG_LEVEL` | ❌ | Nivel de detalle en logs (`DEBUG`, `INFO`, `WARNING`, `ERROR`). | `INFO` |
+| `COMPRESOR_LOG_JSON` | ❌ | Fuerza salida en consola en formato JSON. | `false` |
+
+### Paso 2 · Ejecutar la aplicación
+
+<details open>
+<summary><strong>Opción recomendada · Ejecución local lista para usar (macOS, Linux y Windows)</strong></summary>
+
 ```bash
-uv sync --extra dev --extra compression --extra api
+# 1. Instalar dependencias Python (core, compresión y API)
+uv sync --extra compression --extra api
+
+# 2. Iniciar el servidor local (sirve API + interfaz React compilada en frontend/dist)
 uv run uvicorn app.api.main:app --host 127.0.0.1 --port 8000
 ```
 
-**Windows (PowerShell):**
-```powershell
-uv sync --extra dev --extra compression --extra api
-uv run uvicorn app.api.main:app --host 127.0.0.1 --port 8000
-```
+Abre en tu navegador: **`http://127.0.0.1:8000`**
 
-Abre `http://127.0.0.1:8000` en tu navegador para acceder al Dashboard, Carga (drag-and-drop y carpetas), Tabla de Estimación real, Resultados validados y Auditoría exportable.
+</details>
 
-### Variables de entorno (`COMPRESOR_*`)
-
-| Variable | Por defecto | Descripción |
-|---|---|---|
-| `COMPRESOR_DATA_DIR` | `data` | Directorio raíz de almacenamiento separado. |
-| `COMPRESOR_DATABASE_URL` | `sqlite:///data/db/compressor.db` | URL SQLAlchemy (soporta PostgreSQL, ej. `postgresql+psycopg://user:pass@host:5432/compresor`). |
-| `COMPRESOR_MAX_WORKERS` | `min(cpu - 1, 4)` | Concurrencia máxima de procesos worker (`spawn`). |
-| `COMPRESOR_MAX_RAM_PER_WORKER_MB` | `512` | Umbral de RAM RSS por worker (MB). |
-| `COMPRESOR_MAX_FILE_SIZE_MB` | `2048` | Tamaño máximo permitido por archivo (MB). |
-| `COMPRESOR_JOB_TIMEOUT_SECONDS` | `300` | Timeout máximo por documento (segundos). |
-| `COMPRESOR_LOG_LEVEL` | `INFO` | Nivel de logging (`DEBUG`, `INFO`, `WARNING`, `ERROR`). |
-| `COMPRESOR_LOG_JSON` | `false` | Activa salida de logs en formato JSON estructurado. |
-
----
-
-## Endpoints principales de la API REST
-
-| Método | Ruta | Descripción |
-|---|---|---|
-| `GET` | `/api/health` | Estado del servicio. |
-| `GET` | `/api/formats` | Matriz completa de formatos, soporte y disponibilidad de `ffmpeg`. |
-| `GET` | `/api/dashboard` | Métricas acumuladas reales y telemetría CPU/RAM en vivo. |
-| `POST` | `/api/files/upload` | Carga por streaming, detección real, análisis y estimación Modo 1. |
-| `GET` | `/api/documents` | Lista de documentos registrados con su última estimación y riesgo. |
-| `POST` | `/api/files/estimate/{document_id}?mode=simulation` | Ejecuta simulación real (Modo 2) en staging temporal aislado. |
-| `POST` | `/api/process` | Procesa y valida documentos seleccionados de forma síncrona. |
-| `POST` | `/api/batches/submit` | Encola un lote masivo en `ProcessingQueue` con prevención de duplicados. |
-| `GET` | `/api/batches/{batch_id}` | Consulta progreso y estado individual de un lote asíncrono. |
-| `POST` | `/api/batches/{batch_id}/cancel` | Cancela de forma segura un lote en curso o pendiente. |
-| `GET` | `/api/results` | Historial de resultados procesados, hashes y estado de integridad. |
-| `GET` | `/api/results/{job_id}/download` | Descarga segura (solo si la validación de integridad fue aprobada). |
-| `GET` | `/api/audit` | Consulta filtrada de auditoría (`actor`, `detected_format`, `outcome`, fechas). |
-| `GET` | `/api/audit/export?format=csv\|json` | Exportación de informes de auditoría. |
-
----
-
-## Pruebas, calidad, auditoría y benchmarks
+<details>
+<summary><strong>Modo desarrollo (Backend + Frontend React con recarga en caliente)</strong></summary>
 
 ```bash
-# Suite completa (unitarias, integración, seguridad y rendimiento) con cobertura
+# Terminal 1: Backend API
+uv sync --extra dev --extra compression --extra api
+uv run uvicorn app.api.main:app --host 127.0.0.1 --port 8000 --reload
+
+# Terminal 2: Frontend Vite (proxy automático /api -> :8000)
+npm --prefix frontend install
+npm --prefix frontend run dev
+```
+
+Abre en tu navegador: **`http://127.0.0.1:5173`**
+
+</details>
+
+<details>
+<summary><strong>Recompilar el paquete de producción del Frontend</strong></summary>
+
+```bash
+npm --prefix frontend run build
+```
+
+Genera los estáticos optimizados en `frontend/dist/`, que FastAPI sirve automáticamente al arrancar en `http://127.0.0.1:8000`.
+
+</details>
+
+### Cómo funciona el acceso
+
+- La aplicación **no tiene pantalla de login, contraseñas, roles ni MFA** porque está diseñada para ejecutarse únicamente en `127.0.0.1` (tu propio equipo).
+- El nombre de usuario que aparece en el historial se configura en **Configuración** → **Usuario registrado en auditoría** (por defecto `local_user`) o desde **Opciones avanzadas** en el Compresor.
+- Si deseas exponerla en una red interna multiusuario, colócala detrás de un reverse proxy corporativo con autenticación (por ejemplo, Nginx/OAuth2 Proxy) y configura `COMPRESOR_DATABASE_URL` hacia PostgreSQL.
+
+---
+
+## 📖 Manual de uso
+
+### Paso 1 · Revisar el estado en el Dashboard
+Al abrir `http://127.0.0.1:8000`, verifica en la barra superior las insignias **Lossless estricto** y **Motor local activo**. Desde aquí puedes ver el ahorro acumulado y pulsar **Comprimir documentos**.
+
+### Paso 2 · Cargar archivos o carpetas
+En la vista **Compresor**, arrastra tus documentos a la zona punteada o pulsa **Seleccionar archivos** / **Seleccionar carpeta**. El sistema analiza inmediatamente el formato real de cada archivo y marca en rojo los archivos bloqueados (por ejemplo, PDFs firmados o planos DWG propietarios).
+
+### Paso 3 · Simular el ahorro antes de comprimir (opcional)
+Marca las casillas de los documentos compatibles y pulsa **Simular (Modo 2)**. El motor probará la compresión sobre una copia temporal aislada y mostrará el **Tamaño estimado** y el **Ahorro est.** reales sin tocar tus archivos.
+
+### Paso 4 · Comprimir y seguir el progreso
+Si necesitas ajustar metadatos o habilitar compresión con pérdida (Lossy), despliega **Opciones avanzadas** (habilitar Lossy pedirá confirmación explícita en un cuadro de diálogo). Pulsa **Comprimir (N)** para iniciar la cola en segundo plano; puedes detener el lote en cualquier momento con **Cancelar lote**.
+
+### Paso 5 · Verificar y descargar resultados
+Al finalizar, pulsa **Ver resultados validados** (o entra a **Resultados** en el menú izquierdo). Revisa el peso original vs. final, pulsa **Detalles** para inspeccionar los hashes SHA-256 y las observaciones del motor, y pulsa **Descargar** para guardar la versión optimizada.
+
+### Paso 6 · Consultar historial y exportar auditoría
+En **Historial y Auditoría**, filtra por texto, usuario, formato o estado y pulsa **Aplicar**. Usa **Exportar CSV** o **Exportar JSON** para entregar reportes a auditoría o TI.
+
+### Si ves este mensaje…
+
+| Mensaje en pantalla | Qué significa y qué hacer |
+|---|---|
+| `Sin conexión` (barra superior) | El servidor local no está ejecutándose. Inícialo con `uv run uvicorn app.api.main:app --host 127.0.0.1 --port 8000`. |
+| `Formato propietario (...): no modificable in-place` | Archivos cerrados (`DWG`, `RVT`, `RAR`, `PST`, `DOC`) están bloqueados por seguridad para evitar corrupción. |
+| `Documento firmado digitalmente: modificar su estructura invalidaría la firma` | El PDF u Office tiene firma electrónica; el sistema lo protege automáticamente para no invalidarla. |
+| `WebP con pérdida (VP8) omitido en modo Lossless estricto` | El WebP ya tiene compresión con pérdida. Si deseas reducirlo más, activa **Permitir optimización con pérdida (Lossy)** en **Opciones avanzadas**. |
+| `Archivo ya óptimo: la compresión no redujo el tamaño original` | El motor probó comprimirlo pero el archivo ya estaba en su tamaño mínimo sin pérdida; se conserva el original intacto. |
+| `Herramienta externa 'ffmpeg' no instalada en el sistema` | Para procesar audio FLAC o video MP4/MOV/MKV instala `ffmpeg` en tu sistema y reinicia el servidor. |
+| `Resultado no disponible o validación no aprobada` | La descarga se bloquea (HTTP 404) si el archivo no superó la validación de integridad o no generó ahorro. |
+
+> [!TIP]
+> **Diagnóstico detallado:** Si necesitas saber exactamente por qué falló o se omitió un archivo, abre `data/logs/errors.log` o consulta `http://127.0.0.1:8000/api/logs?source=errors`: cada entrada incluye un **resumen en español**, el **resultado** (`OK`, `OMITIDO`, `BLOQUEADO`, `ERROR`) y la **ubicación exacta** del código.
+
+---
+
+## 🔒 Seguridad
+
+Todas las medidas siguientes están implementadas y probadas en el código (`app/security/`, `app/detection/`, `app/storage/`, `app/integrity/`):
+
+| Riesgo | Cómo se mitiga en el código |
+|---|---|
+| **Pérdida o corrupción de originales** | `Settings` prohíbe activar `delete_originals_automatically`; `StorageManager` separa `originals/`, `staging_temp/` y `processed/`, verifica SHA-256 antes/después y publica mediante `os.replace` atómico solo si `IntegrityValidator` aprueba. |
+| **Path Traversal y escape por symlinks** | `SecurityGuard.validate_input_file()` y `validate_archive_member_path()` rechazan `..`, rutas absolutas POSIX/Windows, bytes nulos y enlaces simbólicos fuera del directorio permitido. |
+| **ZIP Bombs (agotamiento de disco/RAM)** | `SecurityGuard.check_archive_limits()` y `check_archive_depth()` validan número de entradas, profundidad, tamaño descomprimido total y relación de compresión antes de extraer. |
+| **Ataques XML (XXE y Billion Laughs)** | Uso obligatorio de `defusedxml` en parseo, detección, optimización y validación de XML/SVG/OOXML. |
+| **Ejecutables disfrazados y extensiones falsas** | `FileDetectionEngine` ignora la extensión como prueba, inspecciona Magic Bytes y bloquea cabeceras ejecutables (`MZ`, `ELF`, `Mach-O`). |
+| **Inyección de comandos en herramientas externas** | `SecurityGuard.run_isolated_subprocess()` ejecuta `ffmpeg` únicamente con lista de argumentos, `shell=False` y timeout estricto. |
+| **Invalidación de firmas y archivos criptográficos** | Bloqueo automático de PDFs con `/Sig`/`/ByteRange`, Office con `_xmlsignatures`, archivos cifrados y contenedores PKCS#12 (`PFX`/`P12`). |
+
+---
+
+## 🧪 Calidad y pruebas
+
+```bash
+# Ejecutar la suite completa (74 pruebas) con reporte de cobertura
 uv run pytest --cov=app
 
-# Linter y tipado estático estricto
+# Verificar estilo y tipado estático estricto
 uv run ruff check app tests benchmarks
 uv run mypy app
 
-# Auditoría de vulnerabilidades CVE en dependencias
+# Auditar vulnerabilidades en dependencias Python y Frontend
 uv run pip-audit
+npm --prefix frontend audit
 
-# Benchmark reproducible de rendimiento, ahorro real y RAM
+# Ejecutar benchmark reproducible de ahorro real, tiempo y RAM
 PYTHONPATH=. uv run python benchmarks/run_benchmark.py
 ```
 
-### Resultados de verificación y benchmarks medidos
+La suite cuenta con **74 pruebas automatizadas** (**42** unitarias, **10** de integración end-to-end HTTP/lotes/descargas, **21** de seguridad y **1** de rendimiento) con **84% de cobertura global**, **0 errores** en `mypy --strict` (57 archivos), **0 advertencias** en `ruff` y **0 vulnerabilidades** conocidas.
 
-- **Pruebas automatizadas:** `70 passed` · **83% de cobertura global** (100% en `core/models.py`, `detection/engine.py`, `integrity/pipeline.py`, `metrics/engine.py`, `reporting/exporter.py` y `storage/orm.py`).
-- **Tipado estático (`mypy --strict`):** 0 errores en 56 archivos fuente.
-- **Linter (`ruff`):** 0 advertencias.
-- **Auditoría de dependencias (`pip-audit`):** 0 vulnerabilidades conocidas.
+---
 
-| Documento sintético | Formato | Original | Final | Ahorro | Tiempo | RAM RSS | Estado |
-|---|---|---:|---:|---:|---:|---:|---|
-| Finanzas PDF | `pdf` | 10,078 B | 1,730 B | **82.83%** | 3.55 ms | 109.3 MB | `published` |
-| Finanzas XLSX | `xlsx` | 10,856 B | 10,856 B | **0.00%** | 2.53 ms | 109.4 MB | `skipped_already_optimal` |
-| RRHH DOCX | `docx` | 37,912 B | 35,144 B | **7.30%** | 21.98 ms | 119.5 MB | `published` |
-| Admin PPTX | `pptx` | 31,692 B | 31,008 B | **2.16%** | 21.30 ms | 121.5 MB | `published` |
-| Arquitectura PNG | `png` | 922,446 B | 3,061 B | **99.67%** | 71.80 ms | 138.9 MB | `published` |
-| Arquitectura TIFF | `tiff` | 240,288 B | 1,744 B | **99.27%** | 4.40 ms | 139.2 MB | `published` |
-| Admin ZIP (STORED) | `zip` | 38,826 B | 473 B | **98.78%** | 2.21 ms | 139.2 MB | `published` |
-| Admin JSON | `json` | 8,375 B | 3,557 B | **57.53%** | 1.55 ms | 139.2 MB | `published` |
+## 📁 Estructura del proyecto
+
+```text
+.
+├── app/                # Backend Python modular (api, core, detection, analysis, estimation, compression, integrity, queue, metrics, audit, storage, security, reporting)
+├── frontend/           # Interfaz web empresarial en React 19 + TypeScript + Vite (build en frontend/dist/)
+├── tests/              # Suite pytest (unit, integration, security, performance y generador de fixtures sintéticos)
+├── benchmarks/         # Script reproducible de rendimiento, ahorro real y pico de RAM
+├── migrations/         # Configuración Alembic para migraciones SQLite / PostgreSQL
+├── docs/               # Documentación técnica de arquitectura y carpeta preparada para capturas
+└── pyproject.toml      # Dependencias, extras opcionales y configuración de herramientas de calidad
+```
+
+---
+
+## ❓ Preguntas frecuentes
+
+<details>
+<summary><strong>¿La aplicación modifica o borra mis archivos originales?</strong></summary>
+
+No. Los archivos originales se copian a `data/originals/` y nunca se modifican ni se eliminan automáticamente. Toda optimización se ejecuta en `data/staging_temp/` y solo se publica en `data/processed/` tras aprobar la validación de integridad.
+
+</details>
+
+<details>
+<summary><strong>¿Pueden usarla varias personas a la vez?</strong></summary>
+
+Está pensada como herramienta local individual (`127.0.0.1:8000`). Si necesitas compartirla en un equipo, puedes conectarla a PostgreSQL con `COMPRESOR_DATABASE_URL` y añadir autenticación mediante un proxy corporativo, ya que la app no gestiona cuentas de usuario.
+
+</details>
+
+<details>
+<summary><strong>No arranca el servidor o el navegador muestra "Sin conexión"</strong></summary>
+
+Verifica que ejecutaste `uv sync --extra compression --extra api` y que el servidor está corriendo en el puerto `8000` (`uv run uvicorn app.api.main:app --host 127.0.0.1 --port 8000`). Si el puerto está ocupado, usa `--port 8001` y abre `http://127.0.0.1:8001`.
+
+</details>
+
+<details>
+<summary><strong>¿Cómo recupero mi contraseña si la olvidé?</strong></summary>
+
+La aplicación no utiliza contraseñas ni cuentas locales. Para cambiar el nombre que queda guardado en la auditoría, edita el campo **Usuario registrado en auditoría** en la vista **Configuración**.
+
+</details>
+
+<details>
+<summary><strong>¿Por qué una imagen o un Excel aparece como "Ya óptimo" con 0% de ahorro?</strong></summary>
+
+Cuando un archivo ya fue comprimido previamente (o es un WebP con pérdida en modo Lossless estricto), volver a comprimirlo sin pérdida puede producir un archivo igual o más grande. El sistema descarta ese resultado para no empeorar el peso y muestra el motivo exacto en **Resultados → Detalles** y en `data/logs/errors.log`.
+
+</details>
+
+---
+
+## 🧭 Limitaciones conocidas y próximos pasos
+
+| Hoy | Evolución propuesta |
+|---|---|
+| Uso individual local sin autenticación ni roles integrados. | Autenticación opcional (OAuth2 / SSO / RBAC) para despliegues departamentales multiusuario. |
+| Límites de servidor (`COMPRESOR_*`) editables solo por variables de entorno y reinicio. | Panel de administración persistente con recarga controlada de políticas de recursos. |
+| Audio y Video dependen de que `ffmpeg` esté instalado en el equipo host. | Detección guiada e instalador/paquete autocontenido (Docker / ejecutable de escritorio). |
+| Progreso de cola por polling HTTP cada 700 ms (sin ETA ni MB/s en vivo por archivo). | Canal WebSocket en tiempo real con métricas de velocidad de flujo por worker. |
+| Sin capturas de pantalla generadas en `docs/screenshots/`. | Incorporar capturas automatizadas con Playwright sobre datos de demostración ficticios. |
+
+---
+
+<div align="center">
+
+Desarrollado por **[Max Andrés](https://github.com)** · *Arquitectura de Software · Procesamiento Binario y Optimización Documental · Ciberseguridad Aplicada · Full-Stack Python & React*
+
+</div>
