@@ -21,6 +21,10 @@ const SIMPLE_META: Record<NavRoute, { title: string; subtitle: string }> = {
     title: "Comprimir documentos y fotos",
     subtitle: "Arrastra tus archivos, elige calidad y descarga en 1 clic sin tocar tus originales",
   },
+  cloud: {
+    title: "Mi Nube (Google Drive y OneDrive)",
+    subtitle: "Explora tus carpetas y documentos en la nube o impórtalos para comprimir",
+  },
   results: {
     title: "Mis descargas listas",
     subtitle: "Todos los archivos aquí fueron verificados para abrir sin errores",
@@ -47,6 +51,10 @@ const TECHNICAL_META: Record<NavRoute, { title: string; subtitle: string }> = {
   compressor: {
     title: "Compresor de Documentos",
     subtitle: "Magic Bytes, simulación Modo 2, cola SSE y validación SHA-256",
+  },
+  cloud: {
+    title: "Explorador de Nube (Drive / OneDrive)",
+    subtitle: "Navegación de carpetas remotas, búsqueda e importación segura al compresor local",
   },
   results: {
     title: "Resultados Validados y Paquetes ZIP",

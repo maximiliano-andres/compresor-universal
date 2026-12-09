@@ -16,9 +16,11 @@ from app.core.config import Settings
 from app.core.logging import get_logger
 from app.storage.cloud.base import (
     CloudAuthenticationError,
+    CloudBrowseResult,
     CloudNotConfiguredError,
     CloudProviderStatus,
     CloudQuotaInfo,
+    CloudRemoteItem,
     CloudStorageProvider,
     CloudTransferError,
     CloudUploadResult,
@@ -28,7 +30,8 @@ from app.storage.cloud.secrets import CloudSecretStore
 logger = get_logger(__name__)
 
 _GRAPH_BASE = "https://graph.microsoft.com/v1.0"
-_ONEDRIVE_SCOPE = "Files.ReadWrite.AppFolder offline_access User.Read"
+_ONEDRIVE_SCOPE_MIN = "Files.ReadWrite.AppFolder offline_access User.Read"
+_ONEDRIVE_SCOPE_READ = "Files.ReadWrite.AppFolder Files.Read offline_access User.Read"
 
 
 class OneDriveProvider(CloudStorageProvider):
@@ -83,6 +86,11 @@ class OneDriveProvider(CloudStorageProvider):
             ),
         )
 
+    def _oauth_scope(self) -> str:
+        return (
+            _ONEDRIVE_SCOPE_READ if self._settings.onedrive_read_all_files else _ONEDRIVE_SCOPE_MIN
+        )
+
     def build_auth_url(self, *, login_hint: str | None = None) -> tuple[str, str]:
         if not self._is_configured():
             logger.warning(
@@ -102,7 +110,7 @@ class OneDriveProvider(CloudStorageProvider):
             "client_id": self._settings.onedrive_client_id or "",
             "redirect_uri": self._settings.onedrive_redirect_uri,
             "response_type": "code",
-            "scope": _ONEDRIVE_SCOPE,
+            "scope": self._oauth_scope(),
             "response_mode": "query",
             "prompt": "consent",
             "state": state,
@@ -154,7 +162,7 @@ class OneDriveProvider(CloudStorageProvider):
                         "code": code,
                         "redirect_uri": self._settings.onedrive_redirect_uri,
                         "grant_type": "authorization_code",
-                        "scope": _ONEDRIVE_SCOPE,
+                        "scope": self._oauth_scope(),
                     },
                 )
             except httpx.HTTPError as exc:
@@ -188,21 +196,24 @@ class OneDriveProvider(CloudStorageProvider):
             expires_in = int(token_data.get("expires_in") or 3600)
 
             email = self._fetch_user_principal(client, access_token)
+            effective_actor = email.strip().lower() if email else actor
+            existing = self._secrets.get(self.provider_id, actor=effective_actor) or {}
+            preserved_refresh = refresh_token or str(existing.get("refresh_token") or "")
             cred_payload = {
                 "access_token": access_token,
-                "refresh_token": refresh_token,
+                "refresh_token": preserved_refresh,
                 "expires_at": time.time() + expires_in - 60,
                 "email": email,
             }
-            effective_actor = email.strip().lower() if (actor == "local_user" and email) else actor
             self._secrets.set(self.provider_id, cred_payload, actor=effective_actor)
-            if actor == "local_user" and email and effective_actor != "local_user":
-                self._secrets.set(self.provider_id, cred_payload, actor="local_user")
+            if actor != effective_actor:
+                self._secrets.set(self.provider_id, cred_payload, actor=actor)
             logger.info(
                 "onedrive_connected",
                 module_folder="app/storage/cloud/onedrive",
                 account=email or "desconocido",
                 actor=effective_actor,
+                has_refresh_token=bool(preserved_refresh),
             )
             return self.get_status(actor=effective_actor)
 
@@ -299,6 +310,204 @@ class OneDriveProvider(CloudStorageProvider):
             )
             return CloudQuotaInfo(provider_id=self.provider_id, available=False)
 
+    def list_items(
+        self,
+        *,
+        folder_id: str | None = None,
+        search: str | None = None,
+        actor: str = "local_user",
+    ) -> CloudBrowseResult:
+        scope_note = (
+            "Exploración completa de tu OneDrive (solo lectura en tus carpetas existentes + "
+            "escritura en la carpeta propia de Compresor Pro)."
+            if self._settings.onedrive_read_all_files
+            else (
+                "Por seguridad (permiso mínimo Files.ReadWrite.AppFolder), solo se muestran "
+                "carpetas y documentos dentro de la carpeta aislada de Compresor Pro."
+            )
+        )
+        if not self._is_configured():
+            return CloudBrowseResult(
+                provider_id=self.provider_id,
+                accessible=False,
+                scope_note=scope_note,
+                error_message=(
+                    "Microsoft OneDrive aún no está configurado en el servidor. Define "
+                    "COMPRESOR_ONEDRIVE_CLIENT_ID y COMPRESOR_ONEDRIVE_CLIENT_SECRET en .env."
+                ),
+            )
+        if not self.get_status(actor=actor).connected:
+            return CloudBrowseResult(
+                provider_id=self.provider_id,
+                accessible=False,
+                scope_note=scope_note,
+                error_message=(
+                    "No se puede acceder a las carpetas de Microsoft OneDrive: tu cuenta no está "
+                    "conectada. Conéctala primero con tu correo."
+                ),
+            )
+        try:
+            with self._client() as client:
+                token = self._ensure_valid_access_token(client, actor=actor)
+                clean_search = (search or "").strip()
+                if clean_search:
+                    safe_q = quote(clean_search.replace("'", "''"), safe="")
+                    endpoint = f"{_GRAPH_BASE}/me/drive/root/search(q='{safe_q}')"
+                elif folder_id:
+                    endpoint = f"{_GRAPH_BASE}/me/drive/items/{quote(folder_id, safe='')}/children"
+                elif self._settings.onedrive_read_all_files:
+                    endpoint = f"{_GRAPH_BASE}/me/drive/root/children"
+                else:
+                    endpoint = f"{_GRAPH_BASE}/me/drive/special/approot/children"
+                res = client.get(
+                    endpoint,
+                    params={
+                        "$select": "id,name,size,lastModifiedDateTime,webUrl,folder,file",
+                        "$top": 100,
+                    },
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+            if res.status_code in {401, 403}:
+                graph_msg = ""
+                try:
+                    graph_msg = str((res.json().get("error") or {}).get("message") or "")
+                except Exception:
+                    graph_msg = ""
+                logger.warning(
+                    "onedrive_browse_denied",
+                    module_folder="app/storage/cloud/onedrive",
+                    actor=actor,
+                    status_code=res.status_code,
+                    graph_message=graph_msg,
+                )
+                return CloudBrowseResult(
+                    provider_id=self.provider_id,
+                    accessible=False,
+                    folder_id=folder_id,
+                    scope_note=scope_note,
+                    error_message=(
+                        "No se puede acceder a las carpetas de Microsoft OneDrive "
+                        f"(HTTP {res.status_code}). "
+                        + (graph_msg or "Verifica los permisos o reconecta tu cuenta.")
+                    ),
+                )
+            if res.status_code != 200:
+                return CloudBrowseResult(
+                    provider_id=self.provider_id,
+                    accessible=False,
+                    folder_id=folder_id,
+                    scope_note=scope_note,
+                    error_message=(
+                        "No se puede acceder a las carpetas de Microsoft OneDrive "
+                        f"(HTTP {res.status_code})."
+                    ),
+                )
+
+            raw_items = res.json().get("value") or []
+            items: list[CloudRemoteItem] = []
+            for entry in raw_items:
+                is_folder = "folder" in entry and entry["folder"] is not None
+                file_meta = entry.get("file") or {}
+                mime = (
+                    "application/vnd.onedrive.folder"
+                    if is_folder
+                    else str(file_meta.get("mimeType") or "")
+                )
+                items.append(
+                    CloudRemoteItem(
+                        id=str(entry.get("id") or ""),
+                        name=str(entry.get("name") or "(sin nombre)"),
+                        is_folder=is_folder,
+                        mime_type=mime,
+                        size_bytes=int(entry.get("size") or 0),
+                        modified_at=str(entry["lastModifiedDateTime"])
+                        if entry.get("lastModifiedDateTime")
+                        else None,
+                        web_url=str(entry["webUrl"]) if entry.get("webUrl") else None,
+                    )
+                )
+            items.sort(key=lambda it: (not it.is_folder, it.name.lower()))
+            return CloudBrowseResult(
+                provider_id=self.provider_id,
+                accessible=True,
+                folder_id=folder_id,
+                folder_name=self._settings.onedrive_folder_name if not folder_id else "Carpeta",
+                items=tuple(items),
+                scope_note=scope_note,
+            )
+        except Exception as exc:
+            logger.error(
+                "onedrive_browse_failed",
+                module_folder="app/storage/cloud/onedrive",
+                actor=actor,
+                error=str(exc),
+            )
+            return CloudBrowseResult(
+                provider_id=self.provider_id,
+                accessible=False,
+                folder_id=folder_id,
+                scope_note=scope_note,
+                error_message=f"No se puede acceder a las carpetas de Microsoft OneDrive: {exc}",
+            )
+
+    def download_file(
+        self,
+        *,
+        remote_id: str,
+        dest_path: Path,
+        actor: str = "local_user",
+    ) -> tuple[Path, str]:
+        with self._client() as client:
+            token = self._ensure_valid_access_token(client, actor=actor)
+            headers = {"Authorization": f"Bearer {token}"}
+            meta_res = client.get(
+                f"{_GRAPH_BASE}/me/drive/items/{quote(remote_id, safe='')}",
+                params={"$select": "id,name,size"},
+                headers=headers,
+            )
+            if meta_res.status_code in {401, 403}:
+                raise CloudAuthenticationError(
+                    "Permiso denegado para descargar este documento de OneDrive.",
+                    provider=self.provider_id,
+                    code="download_denied",
+                )
+            if meta_res.status_code != 200:
+                raise CloudTransferError(
+                    f"No se encontró el documento en OneDrive (HTTP {meta_res.status_code}).",
+                    provider=self.provider_id,
+                    code="download_meta_failed",
+                )
+            filename = Path(str(meta_res.json().get("name") or f"onedrive_{remote_id}")).name
+            dl_res = client.get(
+                f"{_GRAPH_BASE}/me/drive/items/{quote(remote_id, safe='')}/content",
+                headers=headers,
+                follow_redirects=True,
+            )
+            if dl_res.status_code != 200:
+                raise CloudTransferError(
+                    f"Error descargando documento de OneDrive (HTTP {dl_res.status_code}).",
+                    provider=self.provider_id,
+                    code="download_failed",
+                )
+            if len(dl_res.content) > self._settings.max_file_size_bytes:
+                raise CloudTransferError(
+                    f"El archivo supera el límite máximo permitido "
+                    f"({self._settings.max_file_size_mb} MB).",
+                    provider=self.provider_id,
+                    code="file_too_large",
+                )
+            dest_path.parent.mkdir(parents=True, exist_ok=True)
+            dest_path.write_bytes(dl_res.content)
+
+        logger.info(
+            "onedrive_download_succeeded",
+            module_folder="app/storage/cloud/onedrive",
+            remote_id=remote_id,
+            filename=filename,
+            actor=actor,
+        )
+        return dest_path, filename
+
     def _ensure_valid_access_token(self, client: httpx.Client, *, actor: str = "local_user") -> str:
         creds = self._secrets.get(self.provider_id, actor=actor)
         if not creds:
@@ -326,7 +535,7 @@ class OneDriveProvider(CloudStorageProvider):
                 "client_secret": self._settings.onedrive_client_secret or "",
                 "refresh_token": refresh_token,
                 "grant_type": "refresh_token",
-                "scope": _ONEDRIVE_SCOPE,
+                "scope": self._oauth_scope(),
             },
         )
         if res.status_code != 200:

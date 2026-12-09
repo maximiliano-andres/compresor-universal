@@ -13,6 +13,7 @@ from app.core.enums import AuditAction
 from app.core.logging import get_logger
 from app.storage.cloud.base import (
     CloudAuthenticationError,
+    CloudBrowseResult,
     CloudNotConfiguredError,
     CloudProviderStatus,
     CloudQuotaInfo,
@@ -69,6 +70,28 @@ class CloudStorageManager:
 
     def list_uploads_by_job(self, *, actor: str = "local_user") -> dict[str, list[dict[str, Any]]]:
         return self._registry.list_by_job_for_actor(actor=actor)
+
+    def browse_provider(
+        self,
+        provider_id: str,
+        *,
+        folder_id: str | None = None,
+        search: str | None = None,
+        actor: str = "local_user",
+    ) -> CloudBrowseResult:
+        provider = self.get_provider(provider_id)
+        return provider.list_items(folder_id=folder_id, search=search, actor=actor)
+
+    def download_from_provider(
+        self,
+        provider_id: str,
+        *,
+        remote_id: str,
+        dest_path: Path,
+        actor: str = "local_user",
+    ) -> tuple[Path, str]:
+        provider = self.get_provider(provider_id)
+        return provider.download_file(remote_id=remote_id, dest_path=dest_path, actor=actor)
 
     def get_provider(self, provider_id: str) -> CloudStorageProvider:
         provider = self._providers.get(provider_id)

@@ -12,6 +12,7 @@ import type {
   TwoFactorChallengeInfo,
 } from "./types/api";
 import { CompressorView } from "./views/CompressorView";
+import { CloudBrowserSection } from "./components/cloud/CloudBrowserSection";
 import { DashboardView } from "./views/DashboardView";
 import { DocsAndLogsView } from "./views/DocsAndLogsView";
 import { HistoryView } from "./views/HistoryView";
@@ -191,7 +192,7 @@ export function App() {
     } catch {
       // ignore storage errors
     }
-    if (nextMode === "simple" && !["compressor", "results", "docs"].includes(activeRoute)) {
+    if (nextMode === "simple" && !["compressor", "cloud", "results", "docs"].includes(activeRoute)) {
       setActiveRoute("compressor");
     }
   };
@@ -277,6 +278,17 @@ export function App() {
               }}
               onBatchCompleted={handleBatchCompleted}
               onGoToResults={() => handleNavigate("results")}
+            />
+          )}
+
+          {activeRoute === "cloud" && (
+            <CloudBrowserSection
+              actor={authInfo?.user?.email ?? preferences.actor}
+              onDocumentImported={(doc) => {
+                void Promise.all([refreshDocuments(), refreshDashboard()]);
+                setPreselectedIds([doc.document_id]);
+                setActiveRoute("compressor");
+              }}
             />
           )}
 

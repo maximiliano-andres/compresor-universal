@@ -8,7 +8,14 @@ import {
   IconSettings,
 } from "../ui/Icons";
 
-export type NavRoute = "dashboard" | "compressor" | "results" | "history" | "docs" | "settings";
+export type NavRoute =
+  | "dashboard"
+  | "compressor"
+  | "cloud"
+  | "results"
+  | "history"
+  | "docs"
+  | "settings";
 export type UiMode = "simple" | "technical";
 
 interface SidebarProps {
@@ -23,6 +30,7 @@ interface SidebarProps {
 
 const SIMPLE_NAV_ITEMS: Array<{ id: NavRoute; label: string; icon: typeof IconDashboard }> = [
   { id: "compressor", label: "Comprimir archivos", icon: IconCompress },
+  { id: "cloud", label: "Mi Nube (Drive / OneDrive)", icon: IconDashboard },
   { id: "results", label: "Mis descargas", icon: IconResults },
   { id: "docs", label: "Ayuda y Seguridad", icon: IconBook },
 ];
@@ -30,6 +38,7 @@ const SIMPLE_NAV_ITEMS: Array<{ id: NavRoute; label: string; icon: typeof IconDa
 const TECHNICAL_NAV_ITEMS: Array<{ id: NavRoute; label: string; icon: typeof IconDashboard }> = [
   { id: "dashboard", label: "Centro de Control", icon: IconDashboard },
   { id: "compressor", label: "Compresor", icon: IconCompress },
+  { id: "cloud", label: "Explorador de Nube", icon: IconResults },
   { id: "results", label: "Resultados y ZIP", icon: IconResults },
   { id: "history", label: "Registro de Auditoría", icon: IconHistory },
   { id: "docs", label: "Guía, Seguridad y Logs", icon: IconBook },

@@ -65,6 +65,30 @@ class CloudQuotaInfo(FrozenModel):
     used_pct: float = Field(default=0.0, ge=0.0, le=100.0)
 
 
+class CloudRemoteItem(FrozenModel):
+    """Carpeta o documento remoto visible dentro del proveedor de nube conectado."""
+
+    id: str
+    name: str
+    is_folder: bool = False
+    mime_type: str = ""
+    size_bytes: int = Field(default=0, ge=0)
+    modified_at: str | None = None
+    web_url: str | None = None
+
+
+class CloudBrowseResult(FrozenModel):
+    """Resultado seguro al explorar carpetas/archivos de Drive u OneDrive."""
+
+    provider_id: str
+    accessible: bool
+    folder_id: str | None = None
+    folder_name: str = ""
+    items: tuple[CloudRemoteItem, ...] = ()
+    scope_note: str = ""
+    error_message: str | None = None
+
+
 class CloudUploadResult(FrozenModel):
     """Resultado verificable de subir un archivo validado a la nube."""
 
@@ -100,6 +124,38 @@ class CloudStorageProvider(ABC):
         """Consulta la cuota de almacenamiento de la cuenta si el proveedor la expone."""
         _ = actor
         return CloudQuotaInfo(provider_id=self.provider_id, available=False)
+
+    def list_items(
+        self,
+        *,
+        folder_id: str | None = None,
+        search: str | None = None,
+        actor: str = "local_user",
+    ) -> CloudBrowseResult:
+        """Explora carpetas y documentos accesibles si el proveedor lo soporta."""
+        _ = (folder_id, search, actor)
+        return CloudBrowseResult(
+            provider_id=self.provider_id,
+            accessible=False,
+            error_message=(
+                f"No se puede acceder a las carpetas de {self.display_name} desde el explorador."
+            ),
+        )
+
+    def download_file(
+        self,
+        *,
+        remote_id: str,
+        dest_path: Path,
+        actor: str = "local_user",
+    ) -> tuple[Path, str]:
+        """Descarga un documento remoto a ``dest_path`` y devuelve ``(ruta, nombre_original)``."""
+        _ = (remote_id, dest_path, actor)
+        raise CloudTransferError(
+            f"La importación directa no está soportada para {self.display_name}.",
+            provider=self.provider_id,
+            code="download_not_supported",
+        )
 
     @abstractmethod
     def build_auth_url(self, *, login_hint: str | None = None) -> tuple[str, str]:

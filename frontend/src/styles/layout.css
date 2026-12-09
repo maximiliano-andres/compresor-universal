@@ -1251,3 +1251,179 @@
     display: none;
   }
 }
+
+
+/* ============================================================================
+   Explorador Visual de Documentos en la Nube (Cuadrícula + Lista + Filtros)
+   ============================================================================ */
+
+.cloud-summary-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
+  border: 1px solid #e2e8f0;
+}
+
+.cloud-quota-mini {
+  min-width: 220px;
+  display: grid;
+  gap: 5px;
+}
+
+.cloud-toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cloud-filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cloud-pill {
+  appearance: none;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #475569;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.cloud-pill:hover {
+  border-color: #94a3b8;
+  color: #0f172a;
+}
+
+.cloud-pill.active {
+  background: #0f172a;
+  color: #ffffff;
+  border-color: #0f172a;
+}
+
+.cloud-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 14px;
+}
+
+.cloud-item-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 15px;
+  border-radius: 14px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  transition: transform 0.14s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+.cloud-item-card:hover {
+  border-color: #93c5fd;
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.07);
+  transform: translateY(-2px);
+}
+
+.cloud-item-card.is-folder {
+  background: linear-gradient(180deg, #f8fbff 0%, #ffffff 100%);
+  cursor: pointer;
+}
+
+.cloud-item-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.cloud-type-tile {
+  flex-shrink: 0;
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+
+.cloud-type-tile.folder {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.cloud-type-tile.pdf {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.cloud-type-tile.excel {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.cloud-type-tile.word {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.cloud-type-tile.image {
+  background: #f3e8ff;
+  color: #7e22ce;
+}
+
+.cloud-type-tile.archive {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.cloud-type-tile.other {
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.cloud-item-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #0f172a;
+  line-height: 1.35;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.cloud-item-meta {
+  font-size: 11.5px;
+  color: #64748b;
+  margin-top: 3px;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cloud-item-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid #f1f5f9;
+}

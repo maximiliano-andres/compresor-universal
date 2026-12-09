@@ -5,6 +5,7 @@ import type {
   BatchProgress,
   BatchSubmitResponse,
   CloudBatchUploadResponse,
+  CloudBrowseResult,
   CloudProviderStatus,
   CloudQuotaInfo,
   CloudUploadHistoryEntry,
@@ -181,6 +182,26 @@ export const apiClient = {
   getCloudUploads: (actor = "local_user") =>
     requestJson<Record<string, CloudUploadHistoryEntry[]>>(
       `/api/cloud/uploads?actor=${encodeURIComponent(actor)}`,
+    ),
+
+  browseCloudProvider: (
+    providerId: string,
+    folderId?: string,
+    search?: string,
+    actor = "local_user",
+  ) => {
+    const params = new URLSearchParams({ actor });
+    if (folderId) params.set("folder_id", folderId);
+    if (search?.trim()) params.set("search", search.trim());
+    return requestJson<CloudBrowseResult>(
+      `/api/cloud/${encodeURIComponent(providerId)}/browse?${params.toString()}`,
+    );
+  },
+
+  importCloudDocument: (providerId: string, remoteId: string, actor = "local_user") =>
+    requestJson<{ provider_id: string; document: RegisteredDocument }>(
+      `/api/cloud/${encodeURIComponent(providerId)}/import/${encodeURIComponent(remoteId)}?actor=${encodeURIComponent(actor)}`,
+      { method: "POST" },
     ),
 
   uploadBatchToCloud: (

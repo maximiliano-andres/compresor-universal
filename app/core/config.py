@@ -74,13 +74,15 @@ class Settings(BaseSettings):
     gdrive_client_secret: str | None = None
     gdrive_redirect_uri: str = "http://127.0.0.1:8000/api/cloud/gdrive/callback"
     gdrive_folder_name: str = "Compresor Pro"
+    gdrive_read_all_files: bool = True
 
-    # Microsoft OneDrive / Graph API OAuth 2.0 (scope mínimo: Files.ReadWrite.AppFolder)
+    # Microsoft OneDrive / Graph API OAuth 2.0 (AppFolder + lectura opcional de todo OneDrive)
     onedrive_client_id: str | None = None
     onedrive_client_secret: str | None = None
     onedrive_tenant_id: str = "common"
     onedrive_redirect_uri: str = "http://127.0.0.1:8000/api/cloud/onedrive/callback"
     onedrive_folder_name: str = "Compresor Pro"
+    onedrive_read_all_files: bool = True
 
     # Almacenamiento S3 compatible (AWS S3 / MinIO / Cloudflare R2)
     s3_endpoint_url: str | None = None

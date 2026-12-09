@@ -527,3 +527,178 @@ def test_cloud_bloque_a_quota_folders_dedup_and_batch_zip(tmp_path: Path) -> Non
         assert len(res_quotas.json()) == 3
 
     mock_s3.close()
+
+
+def test_cloud_browse_folders_documents_and_inaccessible_message(tmp_path: Path) -> None:
+    """Explorador de carpetas/documentos de Drive y OneDrive + mensaje claro si no hay acceso."""
+    settings = _make_settings(
+        tmp_path,
+        gdrive_client_id="gd-browse-id",
+        gdrive_client_secret="gd-browse-secret",  # noqa: S106
+        onedrive_client_id="od-browse-id",
+        onedrive_client_secret="od-browse-secret",  # noqa: S106
+    )
+    app = create_app(settings)
+    secrets_store = CloudSecretStore(settings.resolved_db_dir)
+
+    # 1. Sin conectar -> devuelve accessible=False con mensaje claro
+    with TestClient(app) as client:
+        res_no = client.get("/api/cloud/gdrive/browse?actor=sin_conexion")
+        assert res_no.status_code == 200
+        body_no = res_no.json()
+        assert body_no["accessible"] is False
+        assert "No se puede acceder a las carpetas de Google Drive" in body_no["error_message"]
+
+    # 2. Conectado con Google Drive -> devuelve carpetas primero y luego archivos
+    secrets_store.set(
+        "gdrive",
+        {
+            "access_token": "tok-browse",
+            "refresh_token": "ref-browse",
+            "expires_at": time.time() + 3600,
+            "email": "finanzas@gmail.com",
+        },
+        actor="finanzas@gmail.com",
+    )
+
+    def gd_browse_handler(request: httpx.Request) -> httpx.Response:
+        if "drive/v3/files" in str(request.url):
+            return httpx.Response(
+                200,
+                json={
+                    "files": [
+                        {
+                            "id": "file-1",
+                            "name": "factura.pdf",
+                            "mimeType": "application/pdf",
+                            "size": "4096",
+                            "modifiedTime": "2026-12-09T10:00:00Z",
+                            "webViewLink": "https://drive.google.com/file/d/file-1/view",
+                        },
+                        {
+                            "id": "dir-1",
+                            "name": "Compresor Pro",
+                            "mimeType": "application/vnd.google-apps.folder",
+                            "modifiedTime": "2026-12-09T09:00:00Z",
+                        },
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    mock_gd = httpx.Client(transport=httpx.MockTransport(gd_browse_handler))
+    app.state.service.cloud._providers["gdrive"] = GoogleDriveProvider(
+        settings, secrets_store, http_client=mock_gd
+    )
+
+    # 3. OneDrive con error 403 -> devuelve accessible=False con aviso claro
+    secrets_store.set(
+        "onedrive",
+        {
+            "access_token": "od-tok-denied",
+            "refresh_token": "od-ref",
+            "expires_at": time.time() + 3600,
+            "email": "finanzas@outlook.com",
+        },
+        actor="finanzas@outlook.com",
+    )
+    mock_od_denied = httpx.Client(transport=httpx.MockTransport(lambda _r: httpx.Response(403)))
+    app.state.service.cloud._providers["onedrive"] = OneDriveProvider(
+        settings, secrets_store, http_client=mock_od_denied
+    )
+
+    with TestClient(app) as client:
+        res_ok = client.get("/api/cloud/gdrive/browse?actor=finanzas@gmail.com")
+        assert res_ok.status_code == 200
+        data = res_ok.json()
+        assert data["accessible"] is True
+        assert len(data["items"]) == 2
+        assert data["items"][0]["is_folder"] is True
+        assert data["items"][0]["name"] == "Compresor Pro"
+        assert data["items"][1]["is_folder"] is False
+        assert data["items"][1]["name"] == "factura.pdf"
+
+        res_od = client.get("/api/cloud/onedrive/browse?actor=finanzas@outlook.com")
+        assert res_od.status_code == 200
+        od_data = res_od.json()
+        assert od_data["accessible"] is False
+        assert (
+            "No se puede acceder a las carpetas de Microsoft OneDrive" in od_data["error_message"]
+        )
+
+    mock_gd.close()
+    mock_od_denied.close()
+
+
+def test_cloud_search_and_import_document_to_compressor(tmp_path: Path) -> None:
+    """Búsqueda por nombre en Google Drive e importación directa al compresor local."""
+    settings = _make_settings(
+        tmp_path,
+        gdrive_client_id="gd-imp-id",
+        gdrive_client_secret="gd-imp-secret",  # noqa: S106
+        gdrive_read_all_files=True,
+    )
+    app = create_app(settings)
+    secrets_store = CloudSecretStore(settings.resolved_db_dir)
+    secrets_store.set(
+        "gdrive",
+        {
+            "access_token": "tok-imp",
+            "refresh_token": "ref-imp",
+            "expires_at": time.time() + 3600,
+            "email": "import@gmail.com",
+        },
+        actor="import@gmail.com",
+    )
+
+    sample_json = b'{"cliente": "Acme", "monto": 10000}\n'
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "drive/v3/files/doc-99" in url and "alt=media" in url:
+            return httpx.Response(200, content=sample_json)
+        if "drive/v3/files/doc-99" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "id": "doc-99",
+                    "name": "estado.json",
+                    "mimeType": "application/json",
+                    "size": str(len(sample_json)),
+                },
+            )
+        if "drive/v3/files" in url:
+            assert "name+contains" in url or "name%20contains" in url
+            return httpx.Response(
+                200,
+                json={
+                    "files": [
+                        {
+                            "id": "doc-99",
+                            "name": "estado.json",
+                            "mimeType": "application/json",
+                            "size": str(len(sample_json)),
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    mock_gd = httpx.Client(transport=httpx.MockTransport(handler))
+    app.state.service.cloud._providers["gdrive"] = GoogleDriveProvider(
+        settings, secrets_store, http_client=mock_gd
+    )
+
+    with TestClient(app) as client:
+        res_search = client.get("/api/cloud/gdrive/browse?search=estado&actor=import@gmail.com")
+        assert res_search.status_code == 200
+        assert res_search.json()["accessible"] is True
+        assert res_search.json()["items"][0]["id"] == "doc-99"
+
+        res_imp = client.post("/api/cloud/gdrive/import/doc-99?actor=import@gmail.com")
+        assert res_imp.status_code == 200
+        doc = res_imp.json()["document"]
+        assert doc["detected_format"] == "json"
+        assert doc["filename"].endswith("estado.json")
+
+    mock_gd.close()

@@ -16,9 +16,11 @@ from app.core.config import Settings
 from app.core.logging import get_logger
 from app.storage.cloud.base import (
     CloudAuthenticationError,
+    CloudBrowseResult,
     CloudNotConfiguredError,
     CloudProviderStatus,
     CloudQuotaInfo,
+    CloudRemoteItem,
     CloudStorageProvider,
     CloudTransferError,
     CloudUploadResult,
@@ -36,7 +38,11 @@ _GDRIVE_UPLOAD_URL = (
     "https://www.googleapis.com/upload/drive/v3/files"
     "?uploadType=resumable&fields=id,name,webViewLink"
 )
-_GDRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file openid email"
+_GDRIVE_SCOPE_MIN = "https://www.googleapis.com/auth/drive.file openid email"
+_GDRIVE_SCOPE_READ = (
+    "https://www.googleapis.com/auth/drive.file "
+    "https://www.googleapis.com/auth/drive.readonly openid email"
+)
 
 
 class GoogleDriveProvider(CloudStorageProvider):
@@ -80,6 +86,9 @@ class GoogleDriveProvider(CloudStorageProvider):
             notes="Permiso mínimo drive.file: solo accede a archivos subidos por Compresor Pro.",
         )
 
+    def _oauth_scope(self) -> str:
+        return _GDRIVE_SCOPE_READ if self._settings.gdrive_read_all_files else _GDRIVE_SCOPE_MIN
+
     def build_auth_url(self, *, login_hint: str | None = None) -> tuple[str, str]:
         if not self._is_configured():
             logger.warning(
@@ -99,7 +108,7 @@ class GoogleDriveProvider(CloudStorageProvider):
             "client_id": self._settings.gdrive_client_id or "",
             "redirect_uri": self._settings.gdrive_redirect_uri,
             "response_type": "code",
-            "scope": _GDRIVE_SCOPE,
+            "scope": self._oauth_scope(),
             "access_type": "offline",
             "prompt": "consent",
             "state": state,
@@ -185,22 +194,24 @@ class GoogleDriveProvider(CloudStorageProvider):
             expires_in = int(token_data.get("expires_in") or 3600)
 
             email = self._fetch_user_email(client, access_token)
+            effective_actor = email.strip().lower() if email else actor
+            existing = self._secrets.get(self.provider_id, actor=effective_actor) or {}
+            preserved_refresh = refresh_token or str(existing.get("refresh_token") or "")
             cred_payload = {
                 "access_token": access_token,
-                "refresh_token": refresh_token,
+                "refresh_token": preserved_refresh,
                 "expires_at": time.time() + expires_in - 60,
                 "email": email,
             }
-            effective_actor = email.strip().lower() if (actor == "local_user" and email) else actor
             self._secrets.set(self.provider_id, cred_payload, actor=effective_actor)
-            if actor == "local_user" and email and effective_actor != "local_user":
-                # Mantener también bajo local_user si la app corre sin login obligatorio
-                self._secrets.set(self.provider_id, cred_payload, actor="local_user")
+            if actor != effective_actor:
+                self._secrets.set(self.provider_id, cred_payload, actor=actor)
             logger.info(
                 "gdrive_connected",
                 module_folder="app/storage/cloud/gdrive",
                 account=email or "desconocido",
                 actor=effective_actor,
+                has_refresh_token=bool(preserved_refresh),
             )
             return self.get_status(actor=effective_actor)
 
@@ -301,6 +312,241 @@ class GoogleDriveProvider(CloudStorageProvider):
                 error=str(exc),
             )
             return CloudQuotaInfo(provider_id=self.provider_id, available=False)
+
+    def list_items(
+        self,
+        *,
+        folder_id: str | None = None,
+        search: str | None = None,
+        actor: str = "local_user",
+    ) -> CloudBrowseResult:
+        scope_note = (
+            "Exploración completa de tu Google Drive (solo lectura sobre tus carpetas existentes "
+            "+ escritura únicamente en archivos subidos por Compresor Pro)."
+            if self._settings.gdrive_read_all_files
+            else (
+                "Por seguridad (permiso mínimo drive.file), solo se muestran carpetas y "
+                "documentos creados o respaldados por Compresor Pro en tu Google Drive."
+            )
+        )
+        if not self._is_configured():
+            return CloudBrowseResult(
+                provider_id=self.provider_id,
+                accessible=False,
+                scope_note=scope_note,
+                error_message=(
+                    "Google Drive aún no está configurado en el servidor. Define "
+                    "COMPRESOR_GDRIVE_CLIENT_ID y COMPRESOR_GDRIVE_CLIENT_SECRET en .env."
+                ),
+            )
+        if not self.get_status(actor=actor).connected:
+            return CloudBrowseResult(
+                provider_id=self.provider_id,
+                accessible=False,
+                scope_note=scope_note,
+                error_message=(
+                    "No se puede acceder a las carpetas de Google Drive: tu cuenta no está "
+                    "conectada. Conéctala primero con tu correo."
+                ),
+            )
+        try:
+            with self._client() as client:
+                token = self._ensure_valid_access_token(client, actor=actor)
+                headers = {"Authorization": f"Bearer {token}"}
+                clean_search = (search or "").strip()
+                if clean_search:
+                    safe_q = clean_search.replace("'", "\\'")
+                    query = f"name contains '{safe_q}' and trashed=false"
+                elif folder_id:
+                    query = f"'{folder_id}' in parents and trashed=false"
+                elif self._settings.gdrive_read_all_files:
+                    query = "'root' in parents and trashed=false"
+                else:
+                    query = "trashed=false"
+                res = client.get(
+                    _GDRIVE_FILES_URL,
+                    params={
+                        "q": query,
+                        "fields": "files(id,name,mimeType,size,modifiedTime,webViewLink)",
+                        "orderBy": "folder,modifiedTime desc",
+                        "pageSize": 100,
+                    },
+                    headers=headers,
+                )
+            if res.status_code in {401, 403}:
+                google_detail = ""
+                google_reason = ""
+                try:
+                    err_obj = res.json().get("error") or {}
+                    google_detail = str(err_obj.get("message") or "")
+                    errs = err_obj.get("errors") or []
+                    if errs and isinstance(errs, list):
+                        google_reason = str(errs[0].get("reason") or "")
+                except Exception:
+                    google_detail = ""
+                logger.warning(
+                    "gdrive_browse_denied",
+                    module_folder="app/storage/cloud/gdrive",
+                    actor=actor,
+                    status_code=res.status_code,
+                    google_reason=google_reason,
+                    google_detail=google_detail,
+                )
+                if google_reason == "accessNotConfigured" or "has not been used" in google_detail:
+                    friendly = (
+                        "La API de Google Drive no está habilitada en tu proyecto de Google Cloud. "
+                        "Activa 'Google Drive API' en Google Cloud Console → APIs y servicios → "
+                        "Biblioteca y espera 1 minuto."
+                    )
+                elif google_reason == "insufficientPermissions" or "Insufficient" in google_detail:
+                    friendly = (
+                        "Falta marcar la casilla de permiso de lectura en la pantalla de Google. "
+                        "Pulsa 'Conectar / Autorizar Google Drive' y marca las casillas de Drive."
+                    )
+                else:
+                    friendly = (
+                        "No se puede acceder a las carpetas de Google Drive "
+                        f"(HTTP {res.status_code}). "
+                        + (google_detail or "Verifica los permisos o reconecta tu cuenta.")
+                    )
+                return CloudBrowseResult(
+                    provider_id=self.provider_id,
+                    accessible=False,
+                    folder_id=folder_id,
+                    scope_note=scope_note,
+                    error_message=friendly,
+                )
+            if res.status_code != 200:
+                return CloudBrowseResult(
+                    provider_id=self.provider_id,
+                    accessible=False,
+                    folder_id=folder_id,
+                    scope_note=scope_note,
+                    error_message=(
+                        f"No se puede acceder a las carpetas de Google Drive "
+                        f"(HTTP {res.status_code})."
+                    ),
+                )
+
+            raw_files = res.json().get("files") or []
+            items: list[CloudRemoteItem] = []
+            for entry in raw_files:
+                mime = str(entry.get("mimeType") or "")
+                is_folder = mime == "application/vnd.google-apps.folder"
+                fid = str(entry.get("id") or "")
+                web_url = (
+                    str(entry["webViewLink"])
+                    if entry.get("webViewLink")
+                    else (
+                        f"https://drive.google.com/drive/folders/{fid}"
+                        if is_folder and fid
+                        else (f"https://drive.google.com/file/d/{fid}/view" if fid else None)
+                    )
+                )
+                items.append(
+                    CloudRemoteItem(
+                        id=fid,
+                        name=str(entry.get("name") or "(sin nombre)"),
+                        is_folder=is_folder,
+                        mime_type=mime,
+                        size_bytes=int(entry.get("size") or 0),
+                        modified_at=str(entry["modifiedTime"])
+                        if entry.get("modifiedTime")
+                        else None,
+                        web_url=web_url,
+                    )
+                )
+            items.sort(key=lambda it: (not it.is_folder, it.name.lower()))
+            return CloudBrowseResult(
+                provider_id=self.provider_id,
+                accessible=True,
+                folder_id=folder_id,
+                folder_name=self._settings.gdrive_folder_name if not folder_id else "Carpeta",
+                items=tuple(items),
+                scope_note=scope_note,
+            )
+        except Exception as exc:
+            logger.error(
+                "gdrive_browse_failed",
+                module_folder="app/storage/cloud/gdrive",
+                actor=actor,
+                error=str(exc),
+            )
+            return CloudBrowseResult(
+                provider_id=self.provider_id,
+                accessible=False,
+                folder_id=folder_id,
+                scope_note=scope_note,
+                error_message=f"No se puede acceder a las carpetas de Google Drive: {exc}",
+            )
+
+    def download_file(
+        self,
+        *,
+        remote_id: str,
+        dest_path: Path,
+        actor: str = "local_user",
+    ) -> tuple[Path, str]:
+        with self._client() as client:
+            token = self._ensure_valid_access_token(client, actor=actor)
+            headers = {"Authorization": f"Bearer {token}"}
+            meta_res = client.get(
+                f"{_GDRIVE_FILES_URL}/{remote_id}",
+                params={"fields": "id,name,mimeType,size"},
+                headers=headers,
+            )
+            if meta_res.status_code in {401, 403}:
+                raise CloudAuthenticationError(
+                    "Permiso denegado para descargar este documento de Google Drive. "
+                    "Reconecta tu cuenta para autorizar lectura.",
+                    provider=self.provider_id,
+                    code="download_denied",
+                )
+            if meta_res.status_code != 200:
+                raise CloudTransferError(
+                    f"No se encontró el documento en Google Drive (HTTP {meta_res.status_code}).",
+                    provider=self.provider_id,
+                    code="download_meta_failed",
+                )
+            meta = meta_res.json()
+            mime = str(meta.get("mimeType") or "")
+            if mime.startswith("application/vnd.google-apps."):
+                raise CloudTransferError(
+                    "Los documentos nativos de Google Docs/Sheets/Slides deben exportarse "
+                    "primero a PDF, DOCX o XLSX desde Drive.",
+                    provider=self.provider_id,
+                    code="google_native_doc",
+                )
+            filename = Path(str(meta.get("name") or f"drive_{remote_id}")).name
+            media_res = client.get(
+                f"{_GDRIVE_FILES_URL}/{remote_id}",
+                params={"alt": "media"},
+                headers=headers,
+            )
+            if media_res.status_code != 200:
+                raise CloudTransferError(
+                    f"Error descargando documento de Google Drive (HTTP {media_res.status_code}).",
+                    provider=self.provider_id,
+                    code="download_failed",
+                )
+            if len(media_res.content) > self._settings.max_file_size_bytes:
+                raise CloudTransferError(
+                    f"El archivo supera el límite máximo permitido "
+                    f"({self._settings.max_file_size_mb} MB).",
+                    provider=self.provider_id,
+                    code="file_too_large",
+                )
+            dest_path.parent.mkdir(parents=True, exist_ok=True)
+            dest_path.write_bytes(media_res.content)
+
+        logger.info(
+            "gdrive_download_succeeded",
+            module_folder="app/storage/cloud/gdrive",
+            remote_id=remote_id,
+            filename=filename,
+            actor=actor,
+        )
+        return dest_path, filename
 
     def _ensure_folder_hierarchy(
         self, client: httpx.Client, token: str, folder_names: list[str]
@@ -423,8 +669,14 @@ class GoogleDriveProvider(CloudStorageProvider):
             json=metadata,
         )
         if res.status_code in {401, 403}:
+            detail = ""
+            try:
+                detail = str((res.json().get("error") or {}).get("message") or "")
+            except Exception:
+                detail = ""
             raise CloudAuthenticationError(
-                f"Permiso denegado en Google Drive (HTTP {res.status_code}).",
+                f"Permiso denegado en Google Drive (HTTP {res.status_code})."
+                + (f" {detail}" if detail else ""),
                 provider=self.provider_id,
                 code="auth_denied",
             )

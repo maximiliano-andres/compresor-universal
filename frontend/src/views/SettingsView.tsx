@@ -11,6 +11,7 @@ import { formatBytes, supportLabel } from "../utils/format";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { Modal } from "../components/ui/Modal";
+import { CloudBrowserSection } from "../components/cloud/CloudBrowserSection";
 
 interface SettingsViewProps {
   preferences: SessionPreferences;
@@ -507,6 +508,9 @@ export function SettingsView({
           </div>
         </div>
       </section>
+
+      {/* Explorador de carpetas y documentos en Google Drive / OneDrive */}
+      <CloudBrowserSection actor={authenticatedEmail ?? preferences.actor} />
 
       {/* Gestión segura de espacio en disco */}
       <section className="panel">

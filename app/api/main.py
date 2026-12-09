@@ -496,6 +496,54 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         effective = _resolve_actor(request, actor)
         return service.cloud.list_uploads_by_job(actor=effective)
 
+    @api.get("/api/cloud/{provider_id}/browse")
+    def browse_cloud_provider(
+        request: Request,
+        provider_id: str,
+        folder_id: str | None = Query(default=None),
+        search: str | None = Query(default=None),
+        actor: str = Query(default="local_user"),
+    ) -> dict[str, Any]:
+        effective = _resolve_actor(request, actor)
+        try:
+            res = service.cloud.browse_provider(
+                provider_id, folder_id=folder_id, search=search, actor=effective
+            )
+            return res.model_dump(mode="json")
+        except CloudNotConfiguredError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @api.post("/api/cloud/{provider_id}/import/{remote_id}")
+    def import_cloud_document(
+        request: Request,
+        provider_id: str,
+        remote_id: str,
+        actor: str = Query(default="local_user"),
+    ) -> dict[str, Any]:
+        effective = _resolve_actor(request, actor)
+        service.storage.originals_dir.mkdir(parents=True, exist_ok=True)
+        tmp_dest = (service.storage.originals_dir / f"{uuid4().hex[:8]}_cloud_import").resolve()
+        try:
+            saved_path, orig_name = service.cloud.download_from_provider(
+                provider_id, remote_id=remote_id, dest_path=tmp_dest, actor=effective
+            )
+            safe_name = Path(orig_name).name
+            final_dest = (
+                service.storage.originals_dir / f"{uuid4().hex[:8]}_{safe_name}"
+            ).resolve()
+            saved_path.replace(final_dest)
+            registered = service.register_file(final_dest, actor=effective)
+            return {"provider_id": provider_id, "document": registered}
+        except CloudAuthenticationError as exc:
+            tmp_dest.unlink(missing_ok=True)
+            raise HTTPException(status_code=401, detail=str(exc)) from exc
+        except CloudNotConfiguredError as exc:
+            tmp_dest.unlink(missing_ok=True)
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except CloudStorageError as exc:
+            tmp_dest.unlink(missing_ok=True)
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
     @api.get("/api/cloud/{provider_id}/auth-url")
     def cloud_auth_url(
         request: Request,

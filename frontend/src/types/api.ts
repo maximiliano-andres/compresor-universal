@@ -250,6 +250,26 @@ export interface CloudBatchUploadResponse {
   errors: Array<{ job_id: string; error: string }>;
 }
 
+export interface CloudRemoteItem {
+  id: string;
+  name: string;
+  is_folder: boolean;
+  mime_type: string;
+  size_bytes: number;
+  modified_at?: string | null;
+  web_url?: string | null;
+}
+
+export interface CloudBrowseResult {
+  provider_id: string;
+  accessible: boolean;
+  folder_id?: string | null;
+  folder_name: string;
+  items: CloudRemoteItem[];
+  scope_note: string;
+  error_message?: string | null;
+}
+
 export interface AuthUserSession {
   email: string;
   provider_id: string;
