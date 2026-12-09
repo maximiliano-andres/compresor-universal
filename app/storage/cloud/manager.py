@@ -45,7 +45,9 @@ class CloudStorageManager:
     ) -> None:
         self._settings = settings
         self._audit = audit
-        self._secrets = CloudSecretStore(settings.resolved_db_dir)
+        self._secrets = CloudSecretStore(
+            settings.resolved_db_dir, master_secret=settings.auth_session_secret
+        )
         self._registry = CloudUploadRegistry(settings.resolved_db_dir)
         # state -> (provider_id, actor, expires_at) para soportar múltiples usuarios simultáneos
         self._pending_states: dict[str, tuple[str, str, float]] = {}

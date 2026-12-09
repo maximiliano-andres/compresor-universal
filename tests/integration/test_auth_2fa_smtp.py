@@ -289,3 +289,97 @@ def test_security_audit_regressions_middleware_actor_and_callback_errors(tmp_pat
     reloaded = AuthService(settings)
     assert reloaded._secret == app.state.service.auth._secret
     mock_gd.close()
+
+
+def test_cloud_secret_store_aes256gcm_encryption_migration_and_secure_cookie(
+    tmp_path: Path,
+) -> None:
+    """ISO 27001 A.8.24: cifrado AES-256-GCM en reposo, migración y cookie Secure en producción."""
+    from app.core import json_fast
+
+    db_dir = tmp_path / "db"
+    db_dir.mkdir(parents=True, exist_ok=True)
+    cred_file = db_dir / ".cloud_credentials.json"
+
+    # 1. Cifrado en reposo: ningún token ni correo aparece en texto plano en disco
+    store = CloudSecretStore(db_dir, master_secret="clave-maestra-iso-27001")  # noqa: S106
+    store.set(
+        "gdrive",
+        {
+            "access_token": "ya29.super_secreto_no_plano",
+            "refresh_token": "1//refresh_ultra_secreto",
+            "email": "ciso@empresa.cl",
+        },
+        actor="ciso@empresa.cl",
+    )
+    raw_disk = cred_file.read_text(encoding="utf-8")
+    assert "AES-256-GCM" in raw_disk
+    assert "ya29.super_secreto_no_plano" not in raw_disk
+    assert "1//refresh_ultra_secreto" not in raw_disk
+    assert "ciso@empresa.cl" not in raw_disk
+
+    recovered = store.get("gdrive", actor="ciso@empresa.cl")
+    assert recovered is not None
+    assert recovered["access_token"] == "ya29.super_secreto_no_plano"  # noqa: S105
+
+    # 2. Migración transparente desde archivo JSON plano heredado
+    legacy_dir = tmp_path / "legacy_db"
+    legacy_dir.mkdir(parents=True, exist_ok=True)
+    legacy_file = legacy_dir / ".cloud_credentials.json"
+    legacy_file.write_bytes(
+        json_fast.dumps_bytes(
+            {"gdrive::ana@gmail.com": {"access_token": "legacy-tok", "email": "ana@gmail.com"}}
+        )
+    )
+    migrated_store = CloudSecretStore(legacy_dir)
+    migrated = migrated_store.get("gdrive", actor="ana@gmail.com")
+    assert migrated is not None
+    assert migrated["access_token"] == "legacy-tok"  # noqa: S105
+    migrated_disk = legacy_file.read_text(encoding="utf-8")
+    assert "AES-256-GCM" in migrated_disk
+    assert "legacy-tok" not in migrated_disk
+
+    # 3. Archivo manipulado (tampering) falla de forma segura
+    corrupted = json_fast.loads(cred_file.read_bytes())
+    corrupted["ciphertext"] = "AAAA" + corrupted["ciphertext"][4:]
+    cred_file.write_bytes(json_fast.dumps_bytes(corrupted))
+    assert store.get("gdrive", actor="ciso@empresa.cl") is None
+
+    # 4. Cookie Secure automática cuando environment == "production"
+    prod_settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        environment="production",
+        data_dir=tmp_path / "prod_data",
+        auth_enabled=True,
+        auth_require_2fa=True,
+        smtp_host="smtp.gmail.com",
+        smtp_username="sec@empresa.cl",
+        smtp_password="smtp-prod-password",  # noqa: S106
+    )
+    prod_app = create_app(prod_settings)
+    inbox: list[EmailMessage] = []
+    prod_mailer = SMTPMailer(
+        prod_settings,
+        smtp_factory=lambda _h, _p, timeout=15.0: _FakeSMTPServer(inbox),
+    )
+    prod_app.state.service.auth = AuthService(
+        prod_settings, audit=prod_app.state.service.audit, mailer=prod_mailer
+    )
+
+    with TestClient(prod_app) as client:
+        login = client.post(
+            "/api/auth/login-email",
+            json={"email": "ciso@empresa.cl", "prefer_otp": True},
+        )
+        assert login.status_code == 200
+        cid = login.json()["challenge"]["challenge_id"]
+        otp = _extract_6digit_code(inbox[0])
+
+        verify = client.post(
+            "/api/auth/2fa/verify",
+            json={"challenge_id": cid, "code": otp},
+        )
+        assert verify.status_code == 200
+        set_cookie = verify.headers.get("set-cookie", "")
+        assert "HttpOnly" in set_cookie
+        assert "Secure" in set_cookie

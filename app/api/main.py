@@ -135,6 +135,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     api.state.service = service
 
+    def _is_secure_cookie(request: Request) -> bool:
+        proto = request.headers.get("x-forwarded-proto", "").lower()
+        return (
+            cfg.environment.lower() == "production"
+            or request.url.scheme == "https"
+            or proto == "https"
+        )
+
     def _resolve_actor(request: Request, fallback: str = "local_user") -> str:
         auth_email = getattr(request.state, "auth_email", None)
         if isinstance(auth_email, str) and auth_email:
@@ -555,7 +563,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     @api.post("/api/auth/2fa/verify")
-    def auth_verify_2fa(body: Verify2FARequestBody, response: Response) -> dict[str, Any]:
+    def auth_verify_2fa(
+        request: Request, body: Verify2FARequestBody, response: Response
+    ) -> dict[str, Any]:
         try:
             session, token = service.auth.verify_2fa_challenge(
                 challenge_id=body.challenge_id, code=body.code
@@ -567,6 +577,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             key=_SESSION_COOKIE_NAME,
             value=token,
             httponly=True,
+            secure=_is_secure_cookie(request),
             samesite="lax",
             path="/",
             max_age=cfg.auth_session_ttl_hours * 3600,
@@ -606,6 +617,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @api.get("/api/cloud/{provider_id}/callback")
     def cloud_oauth_callback(
+        request: Request,
         provider_id: str,
         code: str | None = Query(default=None),
         state: str | None = Query(default=None),
@@ -653,6 +665,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     key=_SESSION_COOKIE_NAME,
                     value=token,
                     httponly=True,
+                    secure=_is_secure_cookie(request),
                     samesite="lax",
                     path="/",
                     max_age=cfg.auth_session_ttl_hours * 3600,
