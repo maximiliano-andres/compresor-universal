@@ -15,10 +15,10 @@ Aplicación de escritorio web local pensada para equipos de Finanzas, Recursos H
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/Pruebas-78%20passed%20(84%25%20cov)-16A34A?style=flat-square" alt="78 pruebas aprobadas" />
+  <img src="https://img.shields.io/badge/Pruebas-92%20passed%20(84%25%20cov)-16A34A?style=flat-square" alt="92 pruebas aprobadas" />
   <img src="https://img.shields.io/badge/Formatos%20clasificados-60-2563EB?style=flat-square" alt="60 formatos" />
+  <img src="https://img.shields.io/badge/Cloud%20%26%20Auth-OAuth2%20%7C%202FA%20SMTP%20%7C%20AES--256--GCM-0F766E?style=flat-square" alt="OAuth2, 2FA SMTP y AES-256-GCM" />
   <img src="https://img.shields.io/badge/Base%20de%20datos-SQLite%20WAL%20%7C%20PostgreSQL-475569?style=flat-square" alt="SQLite y PostgreSQL" />
-  <img src="https://img.shields.io/badge/Vulnerabilidades-0%20CVE-16A34A?style=flat-square" alt="0 CVE" />
   <img src="https://img.shields.io/badge/Licencia-MIT-0F172A?style=flat-square" alt="Licencia MIT" />
 </p>
 
@@ -45,12 +45,12 @@ Aplicación de escritorio web local pensada para equipos de Finanzas, Recursos H
 | **El problema** | Las empresas acumulan gigabytes de facturas PDF, contratos Word, planillas Excel, planos e imágenes que ocupan espacio costoso, pero usar compresores online implica subir datos confidenciales a terceros y arriesgar archivos dañados. |
 | **La solución** | Una aplicación 100% local que identifica el formato real de cada archivo, estima cuánto puede reducirse antes de procesarlo, lo optimiza sin pérdida por defecto y verifica con motores independientes que el resultado abra intacto. |
 | **Para quién** | Equipos de **Finanzas y contabilidad**, **Recursos Humanos**, **Arquitectura e ingeniería**, **Administración** y **Gestión Documental** (en macOS y Windows). |
-| **Seguridad** | Ningún documento sale del equipo. Protege los archivos originales en una carpeta separada, bloquea archivos cifrados, firmados digitalmente, ejecutables disfrazados, ZIP Bombs y ataques XML (XXE). |
-| **Alcance** | Clasifica **60 formatos** documentales, procesa lotes en paralelo con descarga masiva en `.zip` + manifiesto SHA-256, ofrece visor de logs en vivo, auditoría exportable (CSV/JSON) y soporte Docker + PostgreSQL. |
+| **Seguridad** | Procesamiento 100% local. Protege originales en carpeta separada, exige login por correo real (Google / Microsoft) con **sesión de 30 días + 2FA por SMTP**, cifra tokens en reposo con **AES-256-GCM** (`0o600`) y bloquea ejecutables, ZIP Bombs y ataques XML (XXE). |
+| **Alcance** | Clasifica **60 formatos**, procesa lotes en paralelo con descarga `.zip` + manifiesto SHA-256, ofrece **Modo Simple / Modo Técnico**, conectores independientes (**Google Drive, OneDrive, S3/MinIO/R2**), CLI (`compresor run/watch`), Docker + PostgreSQL y alineamiento con normas **ISO**. |
 
 > [!IMPORTANT]
-> **Modalidad de uso: herramienta de uso individual / estación local.**  
-> La aplicación se ejecuta localmente en `http://127.0.0.1:8000` sin servidor en la nube ni sistema de cuentas o contraseñas. El campo **Usuario auditoría** (`local_user` por defecto) sirve para etiquetar quién ejecutó cada operación en el historial. Para despliegues compartidos se soporta PostgreSQL mediante variable de entorno, pero el control de acceso debe gestionarlo la red o proxy corporativo.
+> **Modalidad de uso: plataforma local-first con acceso verificado y nube privada por usuario.**  
+> La compresión y validación ocurren siempre en tu equipo o servidor local (`http://127.0.0.1:8000`). Cuando `COMPRESOR_AUTH_ENABLED=true`, la aplicación solicita iniciar sesión con tu cuenta real de **Google** o **Microsoft / Outlook** (con **2FA por correo SMTP** opcional y **sesión de 30 días**), aislando los tokens y subidas de Drive/OneDrive por usuario. También puede ejecutarse en modo individual sin login (`COMPRESOR_AUTH_ENABLED=false`).
 
 ---
 
@@ -91,6 +91,8 @@ Las capturas de pantalla de la interfaz React (`docs/screenshots/`) aún no han 
 | ✅ | **Verificación automática de integridad** | Comprueba que cada archivo optimizado se pueda abrir correctamente y conserve sus páginas, hojas, diapositivas o píxeles antes de habilitar su descarga. |
 | ⚡ | **Procesamiento masivo y descarga en ZIP** | Procesa carpetas completas en segundo plano en tiempo real (SSE), permite cancelar el lote sin dañar nada y descargar todos los resultados validados en un solo `.zip` con manifiesto SHA-256. |
 | 📜 | **Auditoría y visor de logs en vivo** | Guarda un registro permanente exportable (CSV/JSON) y ofrece una vista integrada de **Guía, Seguridad y Logs** que explica en español por qué cada archivo salió bien, se omitió o se bloqueó. |
+| ☁️ | **Tu propia nube privada (Drive, OneDrive, S3)** | Conecta tu correo real de Google o Microsoft con permiso mínimo, organiza automáticamente en carpetas mensuales (`Compresor Pro / AAAA-MM`), evita duplicados por SHA-256, muestra tu cuota libre y permite **Auto-Sync** o subida masiva/ZIP en 1 clic. |
+| 🔐 | **Acceso seguro con 2FA y sesión de 30 días** | Pantalla de login clásica con Google y Microsoft/Outlook, verificación en 2 pasos (código de 6 dígitos por correo SMTP), alertas automáticas de acceso y sesión persistente de 30 días. |
 
 ### Para el perfil técnico
 
@@ -100,7 +102,8 @@ Las capturas de pantalla de la interfaz React (`docs/screenshots/`) aún no han 
 | 📐 | **File Analysis & 3-Mode Estimator** | Entropía de Shannon muestreada, detección de duplicados por CRC32 y 3 modos: rápido estructural (devuelve `UNKNOWN` si no hay certeza), simulación en `staging_temp/` y medición definitiva. |
 | ⚙️ | **Compression Engine modular** | Registro de adaptadores independientes: `pikepdf` (`qpdf` C++ + MozJPEG lossless para XObjects JPEG en PDF), `pyoxipng` (Rust), `mozjpeg-lossless-optimization` (C), `orjson` (Rust), `zstandard` (C), `Pillow`, `defusedxml` y `ffmpeg` aislado opcional. |
 | 🔒 | **Integrity Validator + ZIP con manifiesto** | Doble parser PDF (`pikepdf` + `pypdf` + texto), `python-calamine` (Rust) para XLSX/XLSM, comparación píxel a píxel en imágenes lossless, publicación atómica (`os.replace`) y empaquetado `.zip` con `manifest_integridad.json`. |
-| 🧵 | **Processing Queue + SSE** | Orquestador `asyncio` + pool persistente `ProcessPoolExecutor` (`spawn`, `max_tasks_per_child=50`), deduplicación por `idempotency_key`, progreso en vivo vía SSE (`/stream`), cancelación y recuperación al arranque. |
+| 🧵 | **Processing Queue + SSE + CLI** | Orquestador `asyncio` + pool persistente `ProcessPoolExecutor` (`spawn`, `max_tasks_per_child=50`), deduplicación por `idempotency_key`, progreso en vivo vía SSE (`/stream`), cancelación, recuperación al arranque y CLI `compresor run` / `watch`. |
+| ☁️ | **Conectores Cloud desacoplados + Auth 2FA** | Carpetas independientes `app/storage/cloud/{gdrive,onedrive,s3}` (Resumable Upload v3, Graph Upload Session, AWS SigV4 puro sobre `httpx`) + `app/auth/` (cookie `HttpOnly` HMAC-SHA256, `Secure` automático en prod, OTP SHA-256 por SMTP y almacén cifrado **AES-256-GCM**). |
 | 🩺 | **Logging de diagnóstico estructurado** | `structlog` con rotación en `data/logs/compressor.log` y `data/logs/errors.log`, campos `resultado`, `resumen` y `ubicacion` (`carpeta/archivo.py:línea`) y consulta vía `GET /api/logs`. |
 
 ---
@@ -111,22 +114,23 @@ Las capturas de pantalla de la interfaz React (`docs/screenshots/`) aún no han 
 
 | Capa | Tecnología | Uso en el proyecto |
 |---|---|---|
-| **Backend API** | Python `3.11+` · FastAPI `0.165.2` · Uvicorn `0.55.0` | API REST local (18 endpoints incluyendo SSE y descarga `.zip`), headers de seguridad y rate limiting. |
-| **Contratos y Config** | Pydantic `2.14.4` (`pydantic-core` Rust) · `pydantic-settings` | Contratos inmutables entre módulos y configuración validada `COMPRESOR_*`. |
+| **Backend API** | Python `3.11+` · FastAPI `0.165.2` · Uvicorn `0.55.0` | API REST local (28+ endpoints incluyendo SSE, `.zip`, Auth/2FA y Cloud), middleware `401` y rate limiting. |
+| **Contratos y Config** | Pydantic `2.14.4` (`pydantic-core` Rust) · `pydantic-settings` | Contratos inmutables entre módulos y configuración validada `COMPRESOR_*` desde `.env`. |
 | **Motores Rust** | `orjson` `3.13.0` · `pyoxipng` `9.1.1` · `python-calamine` `0.10.0` | Parseo/minificación JSON, compresión PNG lossless y validación semántica rápida de XLSX/XLSM. |
 | **Motores C/C++** | `pikepdf` `10.18.4` · `mozjpeg-lossless-optimization` `1.3.3` · `Pillow` `13.0.0` · `zstandard` `0.26.0` | Compresión lossless de PDF, JPEG (tablas Huffman), TIFF/GIF/WebP y flujos Zstd. |
+| **Auth, Cloud y Cripto** | `cryptography` `46.0.7` (`AESGCM`) · `httpx` · `smtplib` (STARTTLS/SSL) | Cifrado en reposo **AES-256-GCM**, OAuth 2.0 (Google Drive / OneDrive), AWS SigV4 nativo y 2FA por correo SMTP. |
 | **Validación y Seguridad** | `pypdf` `7.3.0` · `python-docx` · `python-pptx` · `defusedxml` `0.7.1` | Doble verificación documental y protección contra XML XXE / Billion Laughs. |
 | **Persistencia** | SQLAlchemy `2.1.10` · Alembic `1.20.1` · SQLite (WAL) / PostgreSQL | 8 tablas relacionales (lotes, documentos, análisis, estimaciones, jobs, resultados, métricas y auditoría). |
 | **Observabilidad** | `structlog` `25.5.0` · `psutil` `7.2.2` | Telemetría viva de CPU/RAM y logs rotativos en `data/logs/`. |
-| **Frontend** | React `19` · TypeScript `5.7` · Vite `6` · CSS nativo | Interfaz Fintech UI orientada a mínimos clics (Ley de Fitts), documentación integrada y visor de logs (86 KB gzip). |
+| **Frontend** | React `19` · TypeScript `5.7` · Vite `6` · CSS nativo | Interfaz Fintech UI (Modo Simple / Técnico, Login Split-Screen, comparador visual de imágenes y visor de logs; ~97 KB gzip). |
 
 ### Competencias técnicas que demuestra
 
-- **Arquitectura modular y contratos estrictos:** separación en 11 módulos desacoplados bajo `app/` comunicados mediante modelos inmutables Pydantic v2, protocolos (`typing.Protocol`) y patrón adaptador extensible por formato.
-- **Seguridad defensiva aplicada:** validación contra Path Traversal (POSIX y Windows), escape por symlinks, defensa anti-ZIP-Bomb antes de extraer, bloqueo de ejecutables disfrazados (`MZ`/`ELF`/`Mach-O`), `defusedxml` contra XXE y subprocesos externos sin `shell=True`.
+- **Arquitectura modular y contratos estrictos:** separación en 13 módulos desacoplados bajo `app/` (incluyendo `auth/` y `storage/cloud/{gdrive,onedrive,s3}/`) comunicados mediante modelos inmutables Pydantic v2 y patrón adaptador extensible.
+- **Seguridad defensiva aplicada (alineada a ISO/IEC 27001 y 15489):** middleware de sesión `HttpOnly` + `Secure` automático en producción, 2FA OTP por SMTP, cifrado en reposo **AES-256-GCM**, anti-Path-Traversal, anti-ZIP-Bomb, bloqueo de ejecutables disfrazados (`MZ`/`ELF`/`Mach-O`), `defusedxml` contra XXE y subprocesos externos sin `shell=True`.
 - **Rendimiento pragmático con motores Rust y C/C++:** combinación de `orjson`, `pyoxipng`, `python-calamine`, `pikepdf` y `mozjpeg` con lectura por streaming y `ProcessPoolExecutor` (`spawn`) acotado en memoria (pico medido: **140 MB RSS**).
-- **UX/UI empresarial y accesibilidad:** interfaz React con Design Tokens, leyes UX aplicadas (stepper en 3 etapas, opciones avanzadas desplegables, modal de confirmación para Lossy), contraste WCAG 2.2 AA, teclado (`ESC`, `:focus-visible`) y diseño responsive de móvil a 4K.
-- **Ingeniería de software verificable:** tipado estático `mypy --strict` (0 errores en 58 archivos), linting `ruff` (0 advertencias), **78 pruebas automatizadas** (84% de cobertura), benchmarks reproducibles, Docker Compose y **0 CVEs** (`pip-audit` y `npm audit`).
+- **UX/UI empresarial y accesibilidad:** interfaz React con Design Tokens, Modo Simple / Modo Técnico, Ley de Fitts, pantalla Login Fintech con logos oficiales Google/Microsoft, contraste WCAG 2.2 AA, teclado (`ESC`, `:focus-visible`) y diseño responsive.
+- **Ingeniería de software verificable:** tipado estático `mypy --strict` (0 errores en **73 archivos**), linting y reglas de seguridad `ruff` (0 advertencias), **92 pruebas automatizadas** (84% de cobertura), benchmarks reproducibles, CLI y Docker Compose.
 
 ---
 
@@ -314,7 +318,7 @@ erDiagram
 | Requisito | Detalle |
 |---|---|
 | **Navegador moderno** | Chrome, Edge, Safari o Firefox actualizado. |
-| **Acceso** | Ninguna cuenta ni contraseña: se abre directamente en `http://127.0.0.1:8000` cuando el servidor local está encendido. |
+| **Acceso** | Con `COMPRESOR_AUTH_ENABLED=true`, inicia sesión en `http://127.0.0.1:8000` con tu correo real de **Google** o **Microsoft / Outlook** (sesión de 30 días + 2FA opcional por SMTP). Si `COMPRESOR_AUTH_ENABLED=false`, entra directo sin login. |
 | **Archivos** | Documentos locales almacenados en tu equipo (máximo 2048 MB por archivo por defecto). |
 
 ### Para instalarla (perfil técnico)
@@ -333,9 +337,9 @@ erDiagram
 
 ## 🚀 Instalación
 
-### Paso 1 · Variables de entorno (todas son opcionales)
+### Paso 1 · Variables de entorno (`.env` / `.env.example`)
 
-No es necesario crear un archivo `.env` para empezar; la aplicación funciona con valores seguros por defecto. Si deseas personalizarlos, define variables con prefijo `COMPRESOR_`:
+Puedes copiar `.env.example` a `.env` en la raíz del proyecto (ya incluido en `.gitignore`) y completar solo los conectores que vayas a usar:
 
 | Variable | Obligatoria | Descripción | Valor por defecto |
 |---|:---:|---|---|
@@ -344,10 +348,14 @@ No es necesario crear un archivo `.env` para empezar; la aplicación funciona co
 | `COMPRESOR_MAX_WORKERS` | ❌ | Número máximo de procesos paralelos en la cola (`spawn`). | `min(cpu - 1, 4)` |
 | `COMPRESOR_MAX_RAM_PER_WORKER_MB` | ❌ | Umbral de advertencia de RAM RSS por worker (MB). | `512` |
 | `COMPRESOR_MAX_FILE_SIZE_MB` | ❌ | Límite máximo permitido por archivo (MB). | `2048` |
-| `COMPRESOR_JOB_TIMEOUT_SECONDS` | ❌ | Tiempo máximo de espera por documento (segundos). | `300` |
-| `COMPRESOR_UPLOAD_RATE_LIMIT_PER_MINUTE` | ❌ | Límite de solicitudes de carga por minuto por cliente (HTTP 429). | `120` |
-| `COMPRESOR_LOG_LEVEL` | ❌ | Nivel de detalle en logs (`DEBUG`, `INFO`, `WARNING`, `ERROR`). | `INFO` |
-| `COMPRESOR_LOG_JSON` | ❌ | Fuerza salida en consola en formato JSON. | `false` |
+| `COMPRESOR_AUTH_ENABLED` | ❌ | Activa la pantalla de login obligatoria y middleware `401` en `/api/*`. | `false` (`true` en `.env`) |
+| `COMPRESOR_AUTH_REQUIRE_2FA` | ❌ | Exige código OTP de 6 dígitos por correo SMTP al iniciar sesión. | `true` |
+| `COMPRESOR_AUTH_SESSION_TTL_HOURS` | ❌ | Duración de la sesión firmada (mínimo 30 días = `720` h, máximo `8760` h). | `720` |
+| `COMPRESOR_SMTP_HOST` / `PORT` / `USERNAME` / `PASSWORD` / `FROM_EMAIL` | Solo 2FA/Alertas | Servidor SMTP (`smtp.gmail.com:587` con Contraseña de aplicación o `smtp.office365.com:587`). | *(vacío)* |
+| `COMPRESOR_GDRIVE_CLIENT_ID` / `CLIENT_SECRET` | Solo Google Drive | Credenciales OAuth 2.0 de tu app en Google Cloud (`drive.file`). Cada usuario conecta su propio Drive. | *(vacío)* |
+| `COMPRESOR_ONEDRIVE_CLIENT_ID` / `CLIENT_SECRET` | Solo OneDrive | Credenciales OAuth 2.0 de tu app en Azure (`Files.ReadWrite.AppFolder`, `tenant=common`). | *(vacío)* |
+| `COMPRESOR_S3_BUCKET` / `ACCESS_KEY_ID` / `SECRET_ACCESS_KEY` / `ENDPOINT_URL` | Solo S3/MinIO/R2 | Credenciales SigV4 para AWS S3, MinIO o Cloudflare R2. | *(vacío)* |
+| `COMPRESOR_LOG_LEVEL` / `LOG_JSON` | ❌ | Nivel de logs (`DEBUG`, `INFO`, `WARNING`, `ERROR`) y formato JSON. | `INFO` / `false` |
 
 ### Paso 2 · Ejecutar la aplicación
 
@@ -406,11 +414,13 @@ Genera los estáticos optimizados en `frontend/dist/`, que FastAPI sirve automá
 
 </details>
 
-### Cómo funciona el acceso
+### Cómo funciona el acceso (Login, 2FA y Nube privada por usuario)
 
-- La aplicación **no tiene pantalla de login, contraseñas, roles ni MFA** porque está diseñada para ejecutarse únicamente en `127.0.0.1` (tu propio equipo).
-- El nombre de usuario que aparece en el historial se configura en **Configuración** → **Usuario registrado en auditoría** (por defecto `local_user`) o desde **Opciones avanzadas** en el Compresor.
-- Si deseas exponerla en una red interna multiusuario, colócala detrás de un reverse proxy corporativo con autenticación (por ejemplo, Nginx/OAuth2 Proxy) y configura `COMPRESOR_DATABASE_URL` hacia PostgreSQL.
+- Con `COMPRESOR_AUTH_ENABLED=true`, al abrir `http://127.0.0.1:8000` se muestra la **pantalla de Login Fintech** con los botones oficiales de **Google** y **Microsoft / Outlook** e ingreso por correo real.
+- Las credenciales OAuth en `.env` identifican únicamente a tu aplicación (*Compresor Pro*); **cada usuario inicia sesión con su propio correo** y guarda sus archivos en **su propio Google Drive o OneDrive** con tokens aislados y cifrados en reposo (**AES-256-GCM**).
+- Si configuras SMTP (`COMPRESOR_SMTP_USERNAME` / `PASSWORD`), al iniciar sesión se envía automáticamente un **código 2FA de 6 dígitos** (y alerta de acceso confirmado).
+- La sesión permanece activa **30 días (`720` horas)** mediante cookie `HttpOnly` firmada con HMAC-SHA256 (`Secure=True` automático en producción/HTTPS), renovando los tokens de Google/Microsoft en segundo plano.
+- Para uso rápido sin navegador, también incluye la CLI: `uv run compresor run <ruta>` y `uv run compresor watch <carpeta>` (y accesos directos `start.command` en macOS / `start.bat` en Windows).
 
 ---
 
@@ -460,17 +470,29 @@ Todas las medidas siguientes están implementadas y probadas en el código (`app
 | **Ejecutables disfrazados y extensiones falsas** | `FileDetectionEngine` ignora la extensión como prueba, inspecciona Magic Bytes y bloquea cabeceras ejecutables (`MZ`, `ELF`, `Mach-O`). |
 | **Inyección de comandos en herramientas externas** | `SecurityGuard.run_isolated_subprocess()` ejecuta `ffmpeg` únicamente con lista de argumentos, `shell=False` y timeout estricto. |
 | **Invalidación de firmas y archivos criptográficos** | Bloqueo automático de PDFs con `/Sig`/`/ByteRange`, Office con `_xmlsignatures`, archivos cifrados y contenedores PKCS#12 (`PFX`/`P12`). |
-| **Hardening HTTP y abuso de carga** | Middleware con headers `CSP`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` y `SlidingWindowRateLimiter` (HTTP 429) en `/api/files/upload`. |
+| **Hardening HTTP y abuso de carga** | Middleware con headers `CSP`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, protección `401` en `/api/*` y `SlidingWindowRateLimiter` (HTTP 429) en `/api/files/upload`. |
+| **Robo de tokens OAuth o suplantación de usuario** | Tokens almacenados cifrados en reposo con **AES-256-GCM** en `data/db/.cloud_credentials.json` (`0o600`), estado CSRF criptográfico con TTL de 10 min, cookie `HttpOnly` + `Secure` automático en producción y `actor` autoritativo desde sesión verificada. |
+| **Accesos no autorizados (2FA SMTP)** | Códigos OTP de 6 dígitos guardados solo como hash SHA-256 con sal, TTL de 5 min, bloqueo tras 5 intentos fallidos, cooldown anti-spam de reenvío y alertas automáticas por correo SMTP. |
+
+### Alineamiento con normas ISO
+
+| Norma | Alcance en el software | Controles implementados |
+|---|---|---|
+| **ISO/IEC 25010** | Calidad de software | Arquitectura modular (13 paquetes), motores Rust/C++, `mypy --strict` (0 errores en 73 archivos), `ruff` (0 errores) y **92 pruebas** (84% cobertura). |
+| **ISO/IEC 27001 / 27002** | Seguridad de la información | Control de acceso (`401`), 2FA SMTP, cifrado en reposo **AES-256-GCM**, cookies `HttpOnly` + `Secure` (prod), anti-XXE/ZIP-Bomb/Traversal y auditoría sin secretos. |
+| **ISO 15489** | Gestión documental | Originales inmutables en `originals/`, doble verificación estructural/semántica, trazabilidad por correo verificado y `manifest_integridad.json` con SHA-256. |
+| **ISO 9241-110** | Usabilidad y ergonomía | Modo Simple y Modo Técnico, Ley de Fitts, confirmación explícita para acciones destructivas o Lossy y mensajes de error humanos en español. |
+| **ISO/IEC 27701** | Privacidad / PII | Scopes mínimos (`drive.file` / `Files.ReadWrite.AppFolder`), cero almacenamiento de contraseñas de correo y aislamiento multiusuario por cuenta. |
 
 ---
 
 ## 🧪 Calidad y pruebas
 
 ```bash
-# Ejecutar la suite completa (78 pruebas) con reporte de cobertura
+# Ejecutar la suite completa (92 pruebas) con reporte de cobertura
 uv run pytest --cov=app
 
-# Verificar estilo y tipado estático estricto
+# Verificar estilo, reglas de seguridad y tipado estático estricto
 uv run ruff check app tests benchmarks
 uv run mypy app
 
@@ -482,7 +504,7 @@ npm --prefix frontend audit
 PYTHONPATH=. uv run python benchmarks/run_benchmark.py
 ```
 
-La suite cuenta con **78 pruebas automatizadas** (**42** unitarias, **13** de integración end-to-end HTTP/lotes/SSE/ZIP, **22** de seguridad y **1** de rendimiento) con **84% de cobertura global**, **0 errores** en `mypy --strict` (58 archivos), **0 advertencias** en `ruff` y **0 vulnerabilidades** conocidas.
+La suite cuenta con **92 pruebas automatizadas** (unitarias, integración end-to-end HTTP/lotes/SSE/ZIP, conectores nube multiusuario, autenticación 2FA/SMTP, cifrado **AES-256-GCM**, seguridad defensiva y rendimiento) con **84% de cobertura global**, **0 errores** en `mypy --strict` (73 archivos) y **0 advertencias** en `ruff`.
 
 ---
 
@@ -490,12 +512,15 @@ La suite cuenta con **78 pruebas automatizadas** (**42** unitarias, **13** de in
 
 ```text
 .
-├── app/                # Backend Python modular (api, core, detection, analysis, estimation, compression, integrity, queue, metrics, audit, storage, security, reporting)
+├── app/                # Backend Python modular (api, auth, core, detection, analysis, estimation, compression, integrity, queue, metrics, audit, storage/cloud/{gdrive,onedrive,s3}, security, reporting, cli)
 ├── frontend/           # Interfaz web empresarial en React 19 + TypeScript + Vite (build en frontend/dist/)
-├── tests/              # Suite pytest (unit, integration, security, performance y generador de fixtures sintéticos)
+├── tests/              # Suite pytest (unit, integration, security, performance y fixtures sintéticos)
 ├── benchmarks/         # Script reproducible de rendimiento, ahorro real y pico de RAM
 ├── migrations/         # Configuración Alembic para migraciones SQLite / PostgreSQL
 ├── docs/               # Documentación técnica de arquitectura y carpeta preparada para capturas
+├── .env.example        # Plantilla documentada de variables COMPRESOR_* (Auth, SMTP, Drive, OneDrive, S3)
+├── start.command       # Lanzador 1-clic para macOS
+├── start.bat           # Lanzador 1-clic para Windows
 ├── Dockerfile          # Build multi-stage (Node + Python 3.12 con usuario no root y HEALTHCHECK)
 ├── docker-compose.yml  # Despliegue local/empresarial (App FastAPI + PostgreSQL 16)
 └── pyproject.toml      # Dependencias, extras opcionales y configuración de herramientas de calidad
@@ -513,9 +538,9 @@ No. Los archivos originales se copian a `data/originals/` y nunca se modifican n
 </details>
 
 <details>
-<summary><strong>¿Pueden usarla varias personas a la vez?</strong></summary>
+<summary><strong>¿Pueden usarla varias personas a la vez con su propio Google Drive u OneDrive?</strong></summary>
 
-Está pensada como herramienta local individual (`127.0.0.1:8000`). Si necesitas compartirla en un equipo, puedes conectarla a PostgreSQL con `COMPRESOR_DATABASE_URL` y añadir autenticación mediante un proxy corporativo, ya que la app no gestiona cuentas de usuario.
+Sí. Con `COMPRESOR_AUTH_ENABLED=true`, cada persona inicia sesión con su propio correo real de Google o Microsoft, sus tokens se guardan cifrados en reposo (**AES-256-GCM**) y totalmente aislados por cuenta (`proveedor::correo`), y sus archivos se suben únicamente a su propio Drive u OneDrive. Para equipos concurrentes en servidor compartido, configura `COMPRESOR_DATABASE_URL` hacia PostgreSQL.
 
 </details>
 
@@ -527,9 +552,9 @@ Verifica que ejecutaste `uv sync --extra compression --extra api` y que el servi
 </details>
 
 <details>
-<summary><strong>¿Cómo recupero mi contraseña si la olvidé?</strong></summary>
+<summary><strong>¿La aplicación guarda mi contraseña de Gmail o Outlook?</strong></summary>
 
-La aplicación no utiliza contraseñas ni cuentas locales. Para cambiar el nombre que queda guardado en la auditoría, edita el campo **Usuario registrado en auditoría** en la vista **Configuración**.
+No. El acceso utiliza **OAuth 2.0 oficial** de Google y Microsoft (con permiso mínimo `drive.file` / `Files.ReadWrite.AppFolder`) y códigos **2FA de un solo uso** por correo SMTP. Nunca pedimos ni almacenamos contraseñas de usuarios.
 
 </details>
 
@@ -546,8 +571,8 @@ Cuando un archivo ya fue comprimido previamente (o es un WebP con pérdida en mo
 
 | Hoy | Evolución propuesta |
 |---|---|
-| Uso individual local sin autenticación ni roles integrados. | Autenticación opcional (OAuth2 / SSO / RBAC) para despliegues departamentales multiusuario. |
-| Límites de servidor (`COMPRESOR_*`) editables solo por variables de entorno y reinicio. | Panel de administración persistente con recarga controlada de políticas de recursos. |
+| Flujo cloud unidireccional (subida de resultados validados, Auto-Sync y ZIP a Drive/OneDrive/S3). | Flujo bidireccional (Bloque B): importar archivos directamente *desde* Drive/OneDrive vía Google Picker / Graph y carpeta vigilada en la nube. |
+| Límites de servidor (`COMPRESOR_*`) editables solo por variables de entorno y reinicio. | Panel de administración persistente con recarga controlada de políticas de recursos y roles RBAC. |
 | Audio y Video dependen de que `ffmpeg` esté instalado en el equipo host o imagen. | Variante de imagen Docker con `ffmpeg` preinstalado para entornos multimedia. |
 | Sin capturas de pantalla generadas en `docs/screenshots/`. | Incorporar capturas automatizadas con Playwright sobre datos de demostración ficticios. |
 
