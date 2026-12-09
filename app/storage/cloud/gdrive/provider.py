@@ -5,6 +5,7 @@ from __future__ import annotations
 import secrets
 import time
 from contextlib import AbstractContextManager, nullcontext
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -17,6 +18,7 @@ from app.storage.cloud.base import (
     CloudAuthenticationError,
     CloudNotConfiguredError,
     CloudProviderStatus,
+    CloudQuotaInfo,
     CloudStorageProvider,
     CloudTransferError,
     CloudUploadResult,
@@ -28,7 +30,12 @@ logger = get_logger(__name__)
 _GDRIVE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 _GDRIVE_TOKEN_URL = "https://oauth2.googleapis.com/token"  # noqa: S105
 _GDRIVE_USERINFO_URL = "https://www.googleapis.com/oauth2/v2/userinfo"
-_GDRIVE_UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable"
+_GDRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files"
+_GDRIVE_ABOUT_URL = "https://www.googleapis.com/drive/v3/about?fields=storageQuota"
+_GDRIVE_UPLOAD_URL = (
+    "https://www.googleapis.com/upload/drive/v3/files"
+    "?uploadType=resumable&fields=id,name,webViewLink"
+)
 _GDRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file openid email"
 
 
@@ -178,23 +185,24 @@ class GoogleDriveProvider(CloudStorageProvider):
             expires_in = int(token_data.get("expires_in") or 3600)
 
             email = self._fetch_user_email(client, access_token)
-            self._secrets.set(
-                self.provider_id,
-                {
-                    "access_token": access_token,
-                    "refresh_token": refresh_token,
-                    "expires_at": time.time() + expires_in - 60,
-                    "email": email,
-                },
-                actor=actor,
-            )
+            cred_payload = {
+                "access_token": access_token,
+                "refresh_token": refresh_token,
+                "expires_at": time.time() + expires_in - 60,
+                "email": email,
+            }
+            effective_actor = email.strip().lower() if (actor == "local_user" and email) else actor
+            self._secrets.set(self.provider_id, cred_payload, actor=effective_actor)
+            if actor == "local_user" and email and effective_actor != "local_user":
+                # Mantener también bajo local_user si la app corre sin login obligatorio
+                self._secrets.set(self.provider_id, cred_payload, actor="local_user")
             logger.info(
                 "gdrive_connected",
                 module_folder="app/storage/cloud/gdrive",
                 account=email or "desconocido",
-                actor=actor,
+                actor=effective_actor,
             )
-            return self.get_status(actor=actor)
+            return self.get_status(actor=effective_actor)
 
     def disconnect(self, *, actor: str = "local_user") -> None:
         self._secrets.delete(self.provider_id, actor=actor)
@@ -218,32 +226,131 @@ class GoogleDriveProvider(CloudStorageProvider):
         start = time.perf_counter()
         file_size = local_path.stat().st_size
         target_name = Path(remote_name or local_path.name).name
+        month_folder = datetime.now(UTC).strftime("%Y-%m")
 
         with self._client() as client:
             token = self._ensure_valid_access_token(client, actor=actor)
-            session_uri = self._init_resumable_session(client, token, target_name, file_size)
+            folder_id = self._ensure_folder_hierarchy(
+                client, token, [self._settings.gdrive_folder_name, month_folder]
+            )
+            session_uri = self._init_resumable_session(
+                client, token, target_name, file_size, parent_id=folder_id
+            )
             remote_meta = self._upload_chunks(client, session_uri, local_path, file_size)
 
         duration_ms = round((time.perf_counter() - start) * 1000.0, 2)
         remote_id = str(remote_meta.get("id") or "unknown")
+        web_url = (
+            str(remote_meta["webViewLink"])
+            if remote_meta.get("webViewLink")
+            else (
+                f"https://drive.google.com/file/d/{remote_id}/view"
+                if remote_id != "unknown"
+                else None
+            )
+        )
+        remote_path = f"{self._settings.gdrive_folder_name}/{month_folder}/{target_name}"
         logger.info(
             "gdrive_upload_succeeded",
             module_folder="app/storage/cloud/gdrive",
             file_path=str(local_path),
             filename=target_name,
             remote_id=remote_id,
+            remote_path=remote_path,
             uploaded_bytes=file_size,
             duration_ms=duration_ms,
         )
         return CloudUploadResult(
             provider_id=self.provider_id,
             remote_id=remote_id,
-            remote_path=f"{self._settings.gdrive_folder_name}/{target_name}",
+            remote_path=remote_path,
             filename=target_name,
             uploaded_bytes=file_size,
             sha256_local=sha256_hex,
             duration_ms=duration_ms,
+            web_url=web_url,
         )
+
+    def get_quota(self, *, actor: str = "local_user") -> CloudQuotaInfo:
+        if not self.get_status(actor=actor).connected:
+            return CloudQuotaInfo(provider_id=self.provider_id, available=False)
+        try:
+            with self._client() as client:
+                token = self._ensure_valid_access_token(client, actor=actor)
+                res = client.get(_GDRIVE_ABOUT_URL, headers={"Authorization": f"Bearer {token}"})
+            if res.status_code != 200:
+                return CloudQuotaInfo(provider_id=self.provider_id, available=False)
+            quota = res.json().get("storageQuota") or {}
+            used = int(quota.get("usage") or 0)
+            total = int(quota.get("limit") or 0)
+            free = max(0, total - used) if total > 0 else 0
+            used_pct = round((used / total) * 100.0, 1) if total > 0 else 0.0
+            return CloudQuotaInfo(
+                provider_id=self.provider_id,
+                available=total > 0 or used > 0,
+                used_bytes=used,
+                total_bytes=total,
+                free_bytes=free,
+                used_pct=min(100.0, used_pct),
+            )
+        except Exception as exc:
+            logger.warning(
+                "gdrive_quota_fetch_failed",
+                module_folder="app/storage/cloud/gdrive",
+                actor=actor,
+                error=str(exc),
+            )
+            return CloudQuotaInfo(provider_id=self.provider_id, available=False)
+
+    def _ensure_folder_hierarchy(
+        self, client: httpx.Client, token: str, folder_names: list[str]
+    ) -> str | None:
+        parent_id: str | None = None
+        for name in folder_names:
+            clean = name.strip()
+            if not clean:
+                continue
+            parent_id = self._find_or_create_folder(client, token, clean, parent_id=parent_id)
+            if parent_id is None:
+                return None
+        return parent_id
+
+    @staticmethod
+    def _find_or_create_folder(
+        client: httpx.Client, token: str, name: str, *, parent_id: str | None = None
+    ) -> str | None:
+        safe_name = name.replace("'", "\\'")
+        query_parts = [
+            "mimeType='application/vnd.google-apps.folder'",
+            f"name='{safe_name}'",
+            "trashed=false",
+        ]
+        if parent_id:
+            query_parts.append(f"'{parent_id}' in parents")
+        headers = {"Authorization": f"Bearer {token}"}
+        try:
+            res = client.get(
+                _GDRIVE_FILES_URL,
+                params={"q": " and ".join(query_parts), "fields": "files(id,name)", "pageSize": 1},
+                headers=headers,
+            )
+            if res.status_code == 200:
+                files = res.json().get("files") or []
+                if files and files[0].get("id"):
+                    return str(files[0]["id"])
+            body: dict[str, Any] = {
+                "name": name,
+                "mimeType": "application/vnd.google-apps.folder",
+            }
+            if parent_id:
+                body["parents"] = [parent_id]
+            create_res = client.post(_GDRIVE_FILES_URL, headers=headers, json=body)
+            if create_res.status_code in {200, 201}:
+                folder_id = create_res.json().get("id")
+                return str(folder_id) if folder_id else None
+        except Exception:
+            return None
+        return None
 
     def _ensure_valid_access_token(self, client: httpx.Client, *, actor: str = "local_user") -> str:
         creds = self._secrets.get(self.provider_id, actor=actor)
@@ -295,8 +402,17 @@ class GoogleDriveProvider(CloudStorageProvider):
         return new_token
 
     def _init_resumable_session(
-        self, client: httpx.Client, token: str, filename: str, file_size: int
+        self,
+        client: httpx.Client,
+        token: str,
+        filename: str,
+        file_size: int,
+        *,
+        parent_id: str | None = None,
     ) -> str:
+        metadata: dict[str, Any] = {"name": filename}
+        if parent_id:
+            metadata["parents"] = [parent_id]
         res = client.post(
             _GDRIVE_UPLOAD_URL,
             headers={
@@ -304,7 +420,7 @@ class GoogleDriveProvider(CloudStorageProvider):
                 "X-Upload-Content-Length": str(file_size),
                 "Content-Type": "application/json; charset=UTF-8",
             },
-            json={"name": filename},
+            json=metadata,
         )
         if res.status_code in {401, 403}:
             raise CloudAuthenticationError(

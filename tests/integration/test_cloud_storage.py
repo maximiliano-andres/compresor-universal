@@ -25,6 +25,7 @@ from app.storage.cloud.secrets import CloudSecretStore
 
 def _make_settings(tmp_path: Path, **overrides: object) -> Settings:
     settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
         data_dir=tmp_path / "data",
         cloud_chunk_size_bytes=262_144,
         cloud_max_retries=2,
@@ -180,7 +181,9 @@ def test_onedrive_oauth_and_chunked_upload_session(tmp_path: Path) -> None:
     assert put_count == 2
     assert result.provider_id == "onedrive"
     assert result.remote_id == "od-item-77"
-    assert result.remote_path == "Apps/Compresor Pro/contrato.docx"
+    assert result.remote_path.startswith("Apps/Compresor Pro/")
+    assert result.remote_path.endswith("/contrato.docx")
+    assert result.web_url == "https://onedrive.live.com/item/77"
     mock_client.close()
 
 
@@ -375,3 +378,152 @@ def test_cloud_multiuser_isolation_gdrive(tmp_path: Path) -> None:
     assert manager.list_statuses(actor="maria")[0].account_label == "maria@gmail.com"
 
     mock_client.close()
+
+
+def test_cloud_bloque_a_quota_folders_dedup_and_batch_zip(tmp_path: Path) -> None:
+    """Bloque A: cuota de nube, carpetas YYYY-MM, web_url, antiduplicados y subida ZIP/Auto-Sync."""
+    settings = _make_settings(
+        tmp_path,
+        gdrive_client_id="gd-a-id",
+        gdrive_client_secret="gd-a-secret",  # noqa: S106
+        s3_bucket="bucket-bloque-a",
+        s3_access_key_id="AKIA_A",
+        s3_secret_access_key="SECRET_A",  # noqa: S106
+    )
+    secrets_store = CloudSecretStore(settings.resolved_db_dir)
+    secrets_store.set(
+        "gdrive",
+        {
+            "access_token": "tok-a",
+            "refresh_token": "ref-a",
+            "expires_at": time.time() + 3600,
+            "email": "usuario@gmail.com",
+        },
+        actor="ana",
+    )
+
+    folder_creates = 0
+    upload_sessions = 0
+
+    def gdrive_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal folder_creates, upload_sessions
+        url = str(request.url)
+        if "drive/v3/about" in url:
+            return httpx.Response(
+                200,
+                json={"storageQuota": {"usage": "5000000000", "limit": "15000000000"}},
+            )
+        if url.startswith("https://www.googleapis.com/drive/v3/files") and request.method == "GET":
+            return httpx.Response(200, json={"files": []})
+        if url == "https://www.googleapis.com/drive/v3/files" and request.method == "POST":
+            folder_creates += 1
+            return httpx.Response(200, json={"id": f"folder-{folder_creates}"})
+        if "upload/drive/v3/files?uploadType=resumable" in url:
+            upload_sessions += 1
+            return httpx.Response(200, headers={"Location": "https://upload.example/gd-a"})
+        if url == "https://upload.example/gd-a":
+            return httpx.Response(
+                200,
+                json={
+                    "id": "file-a-1",
+                    "webViewLink": "https://drive.google.com/file/d/file-a-1/view",
+                },
+            )
+        return httpx.Response(404)
+
+    mock_gd = httpx.Client(transport=httpx.MockTransport(gdrive_handler))
+    gd_provider = GoogleDriveProvider(settings, secrets_store, http_client=mock_gd)
+
+    # 1. Cuota de Google Drive
+    quota = gd_provider.get_quota(actor="ana")
+    assert quota.available is True
+    assert quota.used_bytes == 5_000_000_000
+    assert quota.total_bytes == 15_000_000_000
+    assert quota.used_pct == 33.3
+
+    # 2. Carpeta mensual + web_url + antiduplicados vía manager
+    from app.storage.cloud.manager import CloudStorageManager
+
+    mgr = CloudStorageManager(settings, providers={"gdrive": gd_provider})
+    sample = tmp_path / "estado_financiero.pdf"
+    sample.write_bytes(b"%PDF-1.4 contenido de prueba")
+    sha = hashlib.sha256(sample.read_bytes()).hexdigest()
+
+    first = mgr.upload_validated_file(
+        "gdrive", local_path=sample, sha256_hex=sha, actor="ana", job_id="job-1"
+    )
+    assert first.deduplicated is False
+    assert first.web_url == "https://drive.google.com/file/d/file-a-1/view"
+    assert folder_creates == 2  # Compresor Pro + YYYY-MM
+    assert upload_sessions == 1
+
+    # Segunda subida con el mismo SHA-256: no vuelve a subir a red
+    second = mgr.upload_validated_file(
+        "gdrive", local_path=sample, sha256_hex=sha, actor="ana", job_id="job-2"
+    )
+    assert second.deduplicated is True
+    assert second.remote_id == "file-a-1"
+    assert upload_sessions == 1
+    assert "job-1" in mgr.list_uploads_by_job(actor="ana")
+
+    mock_gd.close()
+
+    # 3. API: Auto-Sync en /api/process + upload-batch ZIP + historial de subidas
+    app = create_app(settings)
+    s3_calls = 0
+
+    def s3_handler(_req: httpx.Request) -> httpx.Response:
+        nonlocal s3_calls
+        s3_calls += 1
+        return httpx.Response(200, headers={"ETag": f'"etag-{s3_calls}"'})
+
+    mock_s3 = httpx.Client(transport=httpx.MockTransport(s3_handler))
+    app.state.service.cloud._providers["s3"] = S3StorageProvider(settings, http_client=mock_s3)
+
+    with TestClient(app) as client:
+        item_json = '    {"cuenta": "1001", "monto": 250000}'
+        payload = (
+            '{\n  "asientos": [\n'
+            + ",\n".join(item_json for _ in range(20))
+            + "\n  ]\n}\n"
+        ).encode("utf-8")
+        res_up = client.post(
+            "/api/files/upload",
+            files={"files": ("balance.json", payload, "application/json")},
+        )
+        assert res_up.status_code == 200
+        doc_id = res_up.json()["registered"][0]["document_id"]
+
+        # Auto-Sync en /api/process
+        res_proc = client.post(
+            "/api/process",
+            json={"document_ids": [doc_id], "actor": "ana", "auto_cloud_provider": "s3"},
+        )
+        assert res_proc.status_code == 200
+        body = res_proc.json()
+        assert body["cloud_sync"]["provider_id"] == "s3"
+        assert len(body["cloud_sync"]["uploaded"]) == 1
+        job_id = body["results"][0]["job_id"]
+
+        # Historial de subidas para badges
+        res_hist = client.get("/api/cloud/uploads?actor=ana")
+        assert res_hist.status_code == 200
+        assert job_id in res_hist.json()
+
+        # Subida masiva como ZIP consolidado
+        res_zip = client.post(
+            "/api/cloud/s3/upload-batch",
+            json={"job_ids": [job_id], "as_zip": True, "actor": "ana"},
+        )
+        assert res_zip.status_code == 200
+        zip_data = res_zip.json()
+        assert zip_data["mode"] == "zip"
+        assert len(zip_data["uploaded"]) == 1
+        assert zip_data["uploaded"][0]["filename"].endswith(".zip")
+
+        # Cuotas endpoint
+        res_quotas = client.get("/api/cloud/quotas?actor=ana")
+        assert res_quotas.status_code == 200
+        assert len(res_quotas.json()) == 3
+
+    mock_s3.close()

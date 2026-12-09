@@ -90,6 +90,22 @@ class Settings(BaseSettings):
     s3_secret_access_key: str | None = None
     s3_prefix: str = "compresor-pro/processed"
 
+    # Autenticación obligatoria por correo (Google / Outlook), 2FA y envío automático SMTP
+    auth_enabled: bool = False
+    auth_require_2fa: bool = True
+    auth_session_secret: str | None = None
+    auth_session_ttl_hours: int = Field(default=720, ge=720, le=8760)
+    auth_otp_ttl_seconds: int = Field(default=300, ge=60, le=1800)
+    auth_otp_max_attempts: int = Field(default=5, ge=3, le=10)
+    smtp_host: str | None = None
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_from_email: str | None = None
+    smtp_use_tls: bool = True
+    smtp_use_ssl: bool = False
+    smtp_timeout_seconds: float = Field(default=15.0, ge=3.0, le=60.0)
+
     @field_validator("delete_originals_automatically")
     @classmethod
     def _never_auto_delete_originals(cls, value: bool) -> bool:

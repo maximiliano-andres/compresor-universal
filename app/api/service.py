@@ -11,6 +11,7 @@ from uuid import uuid4
 from sqlalchemy import select
 
 from app.audit.engine import AuditEngine
+from app.auth.service import AuthService
 from app.core import json_fast
 from app.core.config import Settings
 from app.core.enums import AuditAction, BatchStatus, JobStatus
@@ -46,6 +47,7 @@ class CompressorService:
         self.pipeline = DocumentPipeline(settings, storage=self.storage)
         self.metrics = MetricsEngine(self.db)
         self.audit = AuditEngine(self.db)
+        self.auth = AuthService(settings, audit=self.audit)
         self.cloud = CloudStorageManager(settings, audit=self.audit)
         self.queue = ProcessingQueue(
             settings,

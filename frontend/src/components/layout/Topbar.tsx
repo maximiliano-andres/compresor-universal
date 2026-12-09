@@ -7,6 +7,8 @@ interface TopbarProps {
   uiMode: UiMode;
   backendHealthy: boolean;
   allowLossy: boolean;
+  userEmail?: string | null;
+  onLogout?: () => void;
   onOpenMobileMenu: () => void;
 }
 
@@ -69,6 +71,8 @@ export function Topbar({
   uiMode,
   backendHealthy,
   allowLossy,
+  userEmail,
+  onLogout,
   onOpenMobileMenu,
 }: TopbarProps) {
   const meta = (uiMode === "simple" ? SIMPLE_META : TECHNICAL_META)[activeRoute];
@@ -112,6 +116,20 @@ export function Topbar({
               : "Sin conexión"}
           </span>
         </Badge>
+        {userEmail && (
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <Badge tone="neutral">{userEmail}</Badge>
+            {onLogout && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={onLogout}
+              >
+                Salir
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </header>
   );

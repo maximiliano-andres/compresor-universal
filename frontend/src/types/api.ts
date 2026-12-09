@@ -211,6 +211,15 @@ export interface CloudProviderStatus {
   notes: string;
 }
 
+export interface CloudQuotaInfo {
+  provider_id: string;
+  available: boolean;
+  used_bytes: number;
+  total_bytes: number;
+  free_bytes: number;
+  used_pct: number;
+}
+
 export interface CloudUploadResult {
   provider_id: string;
   remote_id: string;
@@ -219,4 +228,63 @@ export interface CloudUploadResult {
   uploaded_bytes: number;
   sha256_local: string;
   duration_ms: number;
+  web_url?: string | null;
+  deduplicated?: boolean;
+}
+
+export interface CloudUploadHistoryEntry {
+  provider_id: string;
+  remote_id: string;
+  remote_path: string;
+  filename: string;
+  uploaded_bytes: number;
+  sha256_local: string;
+  web_url?: string | null;
+  uploaded_at: string;
+}
+
+export interface CloudBatchUploadResponse {
+  provider_id: string;
+  mode: "files" | "zip";
+  uploaded: CloudUploadResult[];
+  errors: Array<{ job_id: string; error: string }>;
+}
+
+export interface AuthUserSession {
+  email: string;
+  provider_id: string;
+  verified_2fa: boolean;
+  logged_in_at: string;
+  expires_at: number;
+}
+
+export interface AuthOAuthProviderInfo {
+  provider_id: string;
+  display_name: string;
+  configured: boolean;
+  connected: boolean;
+  account_label: string | null;
+}
+
+export interface AuthMeResponse {
+  auth_enabled: boolean;
+  require_2fa: boolean;
+  smtp_configured: boolean;
+  authenticated: boolean;
+  user: AuthUserSession | null;
+  oauth_providers: AuthOAuthProviderInfo[];
+}
+
+export interface TwoFactorChallengeInfo {
+  challenge_id: string;
+  masked_email: string;
+  provider_id: string;
+  expires_in_seconds: number;
+}
+
+export interface EmailLoginResponse {
+  mode: "oauth" | "otp_required";
+  provider_id?: string;
+  auth_url?: string;
+  challenge?: TwoFactorChallengeInfo;
 }

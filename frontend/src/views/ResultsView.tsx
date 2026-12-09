@@ -1,6 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiClient } from "../api/client";
-import type { CloudProviderStatus, ProcessingResultItem } from "../types/api";
+import type {
+  CloudProviderStatus,
+  CloudUploadHistoryEntry,
+  ProcessingResultItem,
+} from "../types/api";
 import {
   formatBytes,
   formatDateTime,
@@ -31,22 +35,79 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
   const [downloadingZip, setDownloadingZip] = useState(false);
   const [zipError, setZipError] = useState<string | null>(null);
   const [connectedClouds, setConnectedClouds] = useState<CloudProviderStatus[]>([]);
+  const [cloudUploadsByJob, setCloudUploadsByJob] = useState<
+    Record<string, CloudUploadHistoryEntry[]>
+  >({});
   const [cloudUploadStatus, setCloudUploadStatus] = useState<string | null>(null);
+  const [cloudUploadLink, setCloudUploadLink] = useState<string | null>(null);
+  const [bulkCloudUploading, setBulkCloudUploading] = useState(false);
+
+  const loadCloudState = useCallback(async () => {
+    try {
+      const [list, uploads] = await Promise.all([
+        apiClient.getCloudProviders(actor),
+        apiClient.getCloudUploads(actor).catch(() => ({})),
+      ]);
+      setConnectedClouds(list.filter((p) => p.connected));
+      setCloudUploadsByJob(uploads);
+    } catch {
+      setConnectedClouds([]);
+    }
+  }, [actor]);
 
   useEffect(() => {
-    void apiClient
-      .getCloudProviders(actor)
-      .then((list) => setConnectedClouds(list.filter((p) => p.connected)))
-      .catch(() => setConnectedClouds([]));
-  }, [actor]);
+    void loadCloudState();
+  }, [loadCloudState]);
 
   const handleUploadToCloud = async (providerId: string, jobId: string) => {
     setCloudUploadStatus(`Subiendo a ${providerId}...`);
+    setCloudUploadLink(null);
     try {
       const res = await apiClient.uploadResultToCloud(providerId, jobId, actor);
-      setCloudUploadStatus(`Guardado en ${res.remote_path}`);
+      setCloudUploadStatus(
+        res.deduplicated
+          ? `Ya existía en la nube (sin duplicar): ${res.remote_path}`
+          : `Guardado en ${res.remote_path}`,
+      );
+      setCloudUploadLink(res.web_url ?? null);
+      void loadCloudState();
     } catch (err) {
       setCloudUploadStatus(err instanceof Error ? err.message : "Error subiendo a la nube.");
+    }
+  };
+
+  const handleBulkCloudUpload = async (providerId: string, asZip: boolean) => {
+    const ids =
+      selectedJobIds.size > 0
+        ? Array.from(selectedJobIds)
+        : downloadableResults.map((r) => r.job_id);
+    if (ids.length === 0) return;
+    setBulkCloudUploading(true);
+    setZipError(null);
+    setCloudUploadStatus(
+      asZip
+        ? `Empaquetando y subiendo ZIP a ${providerId}...`
+        : `Subiendo ${ids.length} archivo(s) a ${providerId}...`,
+    );
+    setCloudUploadLink(null);
+    try {
+      const res = await apiClient.uploadBatchToCloud(providerId, ids, asZip, actor);
+      const okCount = res.uploaded.length;
+      const dedupCount = res.uploaded.filter((u) => u.deduplicated).length;
+      const errCount = res.errors.length;
+      const firstLink = res.uploaded.find((u) => u.web_url)?.web_url ?? null;
+      setCloudUploadLink(firstLink);
+      setCloudUploadStatus(
+        `Nube (${providerId}): ${okCount} guardado(s)` +
+          (dedupCount > 0 ? ` (${dedupCount} ya existentes)` : "") +
+          (errCount > 0 ? ` · ${errCount} error(es)` : ""),
+      );
+      void loadCloudState();
+    } catch (err) {
+      setZipError(err instanceof Error ? err.message : "Error subiendo lote a la nube.");
+      setCloudUploadStatus(null);
+    } finally {
+      setBulkCloudUploading(false);
     }
   };
 
@@ -160,12 +221,56 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
                   : `Descargar seleccionados (${selectedJobIds.size}) .zip`}
               </span>
             </Button>
+            {connectedClouds.map((cloud) => (
+              <Button
+                key={cloud.provider_id}
+                variant="secondary"
+                disabled={downloadableResults.length === 0 || bulkCloudUploading}
+                onClick={() => void handleBulkCloudUpload(cloud.provider_id, false)}
+                title={`Sube ${selectedJobIds.size > 0 ? selectedJobIds.size : downloadableResults.length} archivo(s) a ${cloud.display_name}`}
+              >
+                <span>
+                  {bulkCloudUploading
+                    ? "Subiendo..."
+                    : `Subir a ${cloud.display_name}`}
+                </span>
+              </Button>
+            ))}
+            {connectedClouds.length > 0 && (
+              <Button
+                variant="ghost"
+                disabled={downloadableResults.length === 0 || bulkCloudUploading}
+                onClick={() =>
+                  void handleBulkCloudUpload(connectedClouds[0].provider_id, true)
+                }
+              >
+                <span>Subir ZIP a nube</span>
+              </Button>
+            )}
             <Button variant="secondary" onClick={onRefresh} disabled={loading}>
               <IconRefresh />
               <span>{loading ? "Actualizando..." : "Actualizar"}</span>
             </Button>
           </div>
         </div>
+
+        {cloudUploadStatus && (
+          <div style={{ padding: "12px 20px 0" }}>
+            <div className="alert alert-info" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+              <span>{cloudUploadStatus}</span>
+              {cloudUploadLink && (
+                <a
+                  href={cloudUploadLink}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-secondary btn-sm"
+                >
+                  Abrir en la nube ↗
+                </a>
+              )}
+            </div>
+          </div>
+        )}
 
         {zipError && (
           <div style={{ padding: "12px 20px 0" }}>
@@ -261,6 +366,25 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
                     </td>
                     <td>
                       <div className="toolbar" style={{ gap: 6 }}>
+                        {(cloudUploadsByJob[item.job_id] ?? []).map((u) =>
+                          u.web_url ? (
+                            <a
+                              key={`${item.job_id}-${u.provider_id}`}
+                              href={u.web_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="badge badge-success"
+                              style={{ textDecoration: "none" }}
+                              title={`Abrir ${u.remote_path}`}
+                            >
+                              En {u.provider_id === "gdrive" ? "Drive" : u.provider_id === "onedrive" ? "OneDrive" : "S3"} ↗
+                            </a>
+                          ) : (
+                            <Badge key={`${item.job_id}-${u.provider_id}`} tone="success">
+                              En {u.provider_id.toUpperCase()}
+                            </Badge>
+                          ),
+                        )}
                         <Button
                           variant="ghost"
                           size="sm"

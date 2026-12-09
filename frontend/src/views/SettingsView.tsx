@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiClient } from "../api/client";
 import type {
   CloudProviderStatus,
+  CloudQuotaInfo,
   FormatsResponse,
   SessionPreferences,
   StorageStats,
@@ -13,17 +14,27 @@ import { Modal } from "../components/ui/Modal";
 
 interface SettingsViewProps {
   preferences: SessionPreferences;
+  authenticatedEmail?: string | null;
+  smtpConfigured?: boolean;
   onUpdatePreferences: (next: SessionPreferences) => void;
 }
 
-export function SettingsView({ preferences, onUpdatePreferences }: SettingsViewProps) {
+export function SettingsView({
+  preferences,
+  authenticatedEmail = null,
+  smtpConfigured = false,
+  onUpdatePreferences,
+}: SettingsViewProps) {
   const [formatsData, setFormatsData] = useState<FormatsResponse | null>(null);
   const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
   const [cloudProviders, setCloudProviders] = useState<CloudProviderStatus[]>([]);
+  const [cloudQuotas, setCloudQuotas] = useState<Record<string, CloudQuotaInfo>>({});
   const [cloudMessage, setCloudMessage] = useState<string | null>(null);
   const [cloudEmail, setCloudEmail] = useState("");
   const [cloudLoginProvider, setCloudLoginProvider] = useState<"gdrive" | "onedrive">("gdrive");
   const [cloudConnecting, setCloudConnecting] = useState(false);
+  const [smtpTesting, setSmtpTesting] = useState(false);
+  const [smtpTestMessage, setSmtpTestMessage] = useState<string | null>(null);
   const [cleanupTarget, setCleanupTarget] = useState<"staging" | "processed" | null>(null);
   const [cleanupMessage, setCleanupMessage] = useState<string | null>(null);
   const [searchFmt, setSearchFmt] = useState("");
@@ -39,9 +50,17 @@ export function SettingsView({ preferences, onUpdatePreferences }: SettingsViewP
 
   const loadCloudProviders = useCallback(async () => {
     try {
-      setCloudProviders(await apiClient.getCloudProviders(preferences.actor));
+      const [providers, quotas] = await Promise.all([
+        apiClient.getCloudProviders(preferences.actor),
+        apiClient.getCloudQuotas(preferences.actor).catch(() => [] as CloudQuotaInfo[]),
+      ]);
+      setCloudProviders(providers);
+      const qMap: Record<string, CloudQuotaInfo> = {};
+      for (const q of quotas) qMap[q.provider_id] = q;
+      setCloudQuotas(qMap);
     } catch {
       setCloudProviders([]);
+      setCloudQuotas({});
     }
   }, [preferences.actor]);
 
@@ -110,6 +129,21 @@ export function SettingsView({ preferences, onUpdatePreferences }: SettingsViewP
       setCloudMessage(`Proveedor ${providerId} desconectado correctamente.`);
     } catch (err) {
       setCloudMessage(err instanceof Error ? err.message : "Error desconectando proveedor.");
+    }
+  };
+
+  const handleSendSmtpTest = async () => {
+    setSmtpTesting(true);
+    setSmtpTestMessage(null);
+    try {
+      const res = await apiClient.sendSmtpTest(authenticatedEmail || cloudEmail || undefined);
+      setSmtpTestMessage(`Correo de prueba enviado correctamente a ${res.recipient}.`);
+    } catch (err) {
+      setSmtpTestMessage(
+        err instanceof Error ? err.message : "No se pudo enviar el correo de prueba SMTP.",
+      );
+    } finally {
+      setSmtpTesting(false);
     }
   };
 
@@ -188,17 +222,45 @@ export function SettingsView({ preferences, onUpdatePreferences }: SettingsViewP
               <div>
                 <strong>Usuario registrado en auditoría</strong>
                 <p className="panel-subtitle">
-                  Identificador guardado en cada entrada del registro inmutable.
+                  {authenticatedEmail
+                    ? "Vinculado automáticamente a tu correo verificado de sesión."
+                    : "Identificador guardado en cada entrada del registro inmutable."}
                 </p>
               </div>
               <input
                 className="input"
-                style={{ width: 180 }}
-                value={preferences.actor}
+                style={{ width: 210 }}
+                value={authenticatedEmail ?? preferences.actor}
+                readOnly={Boolean(authenticatedEmail)}
+                disabled={Boolean(authenticatedEmail)}
                 onChange={(e) =>
                   onUpdatePreferences({ ...preferences, actor: e.target.value || "local_user" })
                 }
               />
+            </div>
+
+            <div className="setting-row">
+              <div>
+                <strong>Correo automático y 2FA (SMTP)</strong>
+                <p className="panel-subtitle">
+                  {smtpConfigured
+                    ? "SMTP configurado: envía códigos 2FA de 6 dígitos y alertas de inicio de sesión."
+                    : "Pendiente en .env: define COMPRESOR_SMTP_USERNAME y COMPRESOR_SMTP_PASSWORD."}
+                </p>
+                {smtpTestMessage && (
+                  <p style={{ fontSize: 12, marginTop: 4, color: "var(--color-info)" }}>
+                    {smtpTestMessage}
+                  </p>
+                )}
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!smtpConfigured || smtpTesting}
+                onClick={() => void handleSendSmtpTest()}
+              >
+                {smtpTesting ? "Enviando..." : "Probar correo SMTP"}
+              </Button>
             </div>
           </div>
         </section>
@@ -316,17 +378,17 @@ export function SettingsView({ preferences, onUpdatePreferences }: SettingsViewP
                 required
               />
 
-              <div className="mode-switch" role="group" aria-label="Servicio de nube">
+              <div className="cloud-segmented" role="group" aria-label="Servicio de nube">
                 <button
                   type="button"
-                  className={cloudLoginProvider === "gdrive" ? "active" : ""}
+                  className={`cloud-seg-btn ${cloudLoginProvider === "gdrive" ? "active" : ""}`}
                   onClick={() => setCloudLoginProvider("gdrive")}
                 >
                   Google Drive
                 </button>
                 <button
                   type="button"
-                  className={cloudLoginProvider === "onedrive" ? "active" : ""}
+                  className={`cloud-seg-btn ${cloudLoginProvider === "onedrive" ? "active" : ""}`}
                   onClick={() => setCloudLoginProvider("onedrive")}
                 >
                   OneDrive
@@ -378,6 +440,38 @@ export function SettingsView({ preferences, onUpdatePreferences }: SettingsViewP
                 {prov.account_label && (
                   <div style={{ fontSize: 12, fontWeight: 600, color: "var(--color-success)" }}>
                     Cuenta: {prov.account_label}
+                  </div>
+                )}
+                {prov.connected && cloudQuotas[prov.provider_id]?.available && (
+                  <div style={{ marginTop: 6 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        fontSize: 11,
+                        color: "var(--color-text-muted)",
+                        marginBottom: 4,
+                      }}
+                    >
+                      <span>
+                        Espacio en nube:{" "}
+                        <strong>{formatBytes(cloudQuotas[prov.provider_id].used_bytes)}</strong> /{" "}
+                        {formatBytes(cloudQuotas[prov.provider_id].total_bytes)}
+                      </span>
+                      <span className="mono">{cloudQuotas[prov.provider_id].used_pct}%</span>
+                    </div>
+                    <div className="progress-track" style={{ height: 6 }}>
+                      <div
+                        className="progress-fill"
+                        style={{
+                          width: `${Math.min(100, cloudQuotas[prov.provider_id].used_pct)}%`,
+                          background:
+                            cloudQuotas[prov.provider_id].used_pct >= 90
+                              ? "var(--color-error)"
+                              : undefined,
+                        }}
+                      />
+                    </div>
                   </div>
                 )}
                 {!prov.configured && prov.required_env_vars.length > 0 && (

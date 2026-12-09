@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import time
 from pathlib import Path
+from typing import Any
 
 from app.audit.engine import AuditEngine
 from app.core.config import Settings
@@ -14,12 +15,14 @@ from app.storage.cloud.base import (
     CloudAuthenticationError,
     CloudNotConfiguredError,
     CloudProviderStatus,
+    CloudQuotaInfo,
     CloudStorageError,
     CloudStorageProvider,
     CloudUploadResult,
 )
 from app.storage.cloud.gdrive.provider import GoogleDriveProvider
 from app.storage.cloud.onedrive.provider import OneDriveProvider
+from app.storage.cloud.registry import CloudUploadRegistry
 from app.storage.cloud.s3.provider import S3StorageProvider
 from app.storage.cloud.secrets import CloudSecretStore
 
@@ -43,6 +46,7 @@ class CloudStorageManager:
         self._settings = settings
         self._audit = audit
         self._secrets = CloudSecretStore(settings.resolved_db_dir)
+        self._registry = CloudUploadRegistry(settings.resolved_db_dir)
         # state -> (provider_id, actor, expires_at) para soportar múltiples usuarios simultáneos
         self._pending_states: dict[str, tuple[str, str, float]] = {}
 
@@ -57,6 +61,12 @@ class CloudStorageManager:
 
     def list_statuses(self, *, actor: str = "local_user") -> list[CloudProviderStatus]:
         return [provider.get_status(actor=actor) for provider in self._providers.values()]
+
+    def list_quotas(self, *, actor: str = "local_user") -> list[CloudQuotaInfo]:
+        return [provider.get_quota(actor=actor) for provider in self._providers.values()]
+
+    def list_uploads_by_job(self, *, actor: str = "local_user") -> dict[str, list[dict[str, Any]]]:
+        return self._registry.list_by_job_for_actor(actor=actor)
 
     def get_provider(self, provider_id: str) -> CloudStorageProvider:
         provider = self._providers.get(provider_id)
@@ -158,8 +168,24 @@ class CloudStorageManager:
         remote_name: str | None = None,
         actor: str = "local_user",
         job_id: str | None = None,
+        allow_duplicate: bool = False,
     ) -> CloudUploadResult:
         provider = self.get_provider(provider_id)
+
+        if not allow_duplicate and sha256_hex:
+            existing = self._registry.find_by_sha256(provider_id, actor, sha256_hex)
+            if existing is not None:
+                if job_id:
+                    self._registry.record(existing, actor=actor, job_id=job_id)
+                logger.info(
+                    "cloud_upload_deduplicated",
+                    module_folder=f"app/storage/cloud/{provider_id}",
+                    provider=provider_id,
+                    actor=actor,
+                    remote_id=existing.remote_id,
+                )
+                return existing
+
         try:
             result = provider.upload_file(
                 local_path, remote_name=remote_name, sha256_hex=sha256_hex, actor=actor
@@ -186,6 +212,8 @@ class CloudStorageManager:
                 )
             raise
 
+        self._registry.record(result, actor=actor, job_id=job_id)
+
         if self._audit is not None:
             self._audit.log(
                 action=AuditAction.PUBLISH,
@@ -199,6 +227,7 @@ class CloudStorageManager:
                     "provider": provider_id,
                     "remote_id": result.remote_id,
                     "remote_path": result.remote_path,
+                    "web_url": result.web_url,
                 },
             )
         return result

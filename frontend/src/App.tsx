@@ -3,15 +3,19 @@ import { apiClient } from "./api/client";
 import { Sidebar, type NavRoute, type UiMode } from "./components/layout/Sidebar";
 import { Topbar } from "./components/layout/Topbar";
 import type {
+  AuthMeResponse,
+  AuthUserSession,
   DashboardSummary,
   ProcessingResultItem,
   RegisteredDocument,
   SessionPreferences,
+  TwoFactorChallengeInfo,
 } from "./types/api";
 import { CompressorView } from "./views/CompressorView";
 import { DashboardView } from "./views/DashboardView";
 import { DocsAndLogsView } from "./views/DocsAndLogsView";
 import { HistoryView } from "./views/HistoryView";
+import { LoginView } from "./views/LoginView";
 import { ResultsView } from "./views/ResultsView";
 import { SettingsView } from "./views/SettingsView";
 
@@ -38,11 +42,77 @@ export function App() {
   const [loadingResults, setLoadingResults] = useState(false);
   const [preselectedIds, setPreselectedIds] = useState<string[]>([]);
 
+  const [authInfo, setAuthInfo] = useState<AuthMeResponse | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [url2FAChallenge, setUrl2FAChallenge] = useState<TwoFactorChallengeInfo | null>(null);
+  const [urlAuthError, setUrlAuthError] = useState<string | null>(null);
+
   const [preferences, setPreferences] = useState<SessionPreferences>({
     actor: "local_user",
     preserveMetadata: true,
     allowLossy: false,
   });
+
+  const refreshAuth = useCallback(async () => {
+    try {
+      const me = await apiClient.getAuthMe();
+      setAuthInfo(me);
+      if (me.authenticated && me.user?.email) {
+        setPreferences((prev) => ({ ...prev, actor: me.user!.email }));
+      }
+    } catch {
+      setAuthInfo(null);
+    } finally {
+      setAuthLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const challengeId = params.get("auth_2fa_challenge");
+    const maskedEmail = params.get("email");
+    const provider = params.get("provider") || "gdrive";
+    const ttl = Number(params.get("ttl") || "300");
+    const authErr = params.get("auth_error");
+    if (authErr) {
+      setUrlAuthError(authErr);
+      params.delete("auth_error");
+      const nextUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ""}`;
+      window.history.replaceState({}, "", nextUrl);
+    }
+    if (challengeId && maskedEmail) {
+      setUrl2FAChallenge({
+        challenge_id: challengeId,
+        masked_email: maskedEmail,
+        provider_id: provider,
+        expires_in_seconds: Number.isFinite(ttl) ? ttl : 300,
+      });
+      params.delete("auth_2fa_challenge");
+      params.delete("email");
+      params.delete("provider");
+      params.delete("ttl");
+      const nextUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ""}`;
+      window.history.replaceState({}, "", nextUrl);
+    }
+    void refreshAuth();
+  }, [refreshAuth]);
+
+  const handleAuthenticated = useCallback((user: AuthUserSession) => {
+    setUrl2FAChallenge(null);
+    setPreferences((prev) => ({ ...prev, actor: user.email }));
+    setAuthInfo((prev) =>
+      prev ? { ...prev, authenticated: true, user } : prev,
+    );
+  }, []);
+
+  const handleLogout = useCallback(async () => {
+    try {
+      await apiClient.logout();
+    } finally {
+      setPreferences((prev) => ({ ...prev, actor: "local_user" }));
+      await refreshAuth();
+    }
+  }, [refreshAuth]);
 
   const refreshDashboard = useCallback(async () => {
     setLoadingDashboard(true);
@@ -84,7 +154,11 @@ export function App() {
     await Promise.all([refreshDashboard(), refreshDocuments(), refreshResults()]);
   }, [refreshDashboard, refreshDocuments, refreshResults]);
 
+  const canLoadWorkspaceData =
+    !authLoading && (!authInfo?.auth_enabled || Boolean(authInfo.authenticated));
+
   useEffect(() => {
+    if (!canLoadWorkspaceData) return;
     void refreshDashboard();
     void refreshDocuments();
     void refreshResults();
@@ -93,7 +167,7 @@ export function App() {
       void refreshDashboard();
     }, 10_000);
     return () => window.clearInterval(timer);
-  }, [refreshDashboard, refreshDocuments, refreshResults]);
+  }, [canLoadWorkspaceData, refreshDashboard, refreshDocuments, refreshResults]);
 
   const handleQuickUploadFromDashboard = useCallback(
     async (fileList: FileList) => {
@@ -129,6 +203,33 @@ export function App() {
     if (route === "results") void refreshResults();
   };
 
+  if (authLoading) {
+    return (
+      <div
+        style={{
+          minHeight: "100vh",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          color: "var(--color-text-muted)",
+        }}
+      >
+        Verificando sesión...
+      </div>
+    );
+  }
+
+  if (authInfo?.auth_enabled && !authInfo.authenticated) {
+    return (
+      <LoginView
+        authInfo={authInfo}
+        initialChallenge={url2FAChallenge}
+        initialError={urlAuthError}
+        onAuthenticated={handleAuthenticated}
+      />
+    );
+  }
+
   return (
     <div className="app-shell">
       <Sidebar
@@ -147,6 +248,8 @@ export function App() {
           uiMode={uiMode}
           backendHealthy={backendHealthy}
           allowLossy={preferences.allowLossy}
+          userEmail={authInfo?.user?.email ?? null}
+          onLogout={authInfo?.authenticated ? () => void handleLogout() : undefined}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
         />
 
@@ -192,7 +295,12 @@ export function App() {
           {activeRoute === "docs" && <DocsAndLogsView />}
 
           {activeRoute === "settings" && (
-            <SettingsView preferences={preferences} onUpdatePreferences={setPreferences} />
+            <SettingsView
+              preferences={preferences}
+              authenticatedEmail={authInfo?.user?.email ?? null}
+              smtpConfigured={authInfo?.smtp_configured ?? false}
+              onUpdatePreferences={setPreferences}
+            />
           )}
         </main>
       </div>

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { apiClient } from "../api/client";
 import type {
   BatchProgress,
+  CloudProviderStatus,
   RegisteredDocument,
   SessionPreferences,
 } from "../types/api";
@@ -58,6 +59,19 @@ export function CompressorView({
   const [batchStartTime, setBatchStartTime] = useState<number | null>(null);
   const [elapsedSec, setElapsedSec] = useState<number>(0);
   const [batchError, setBatchError] = useState<string | null>(null);
+  const [connectedClouds, setConnectedClouds] = useState<CloudProviderStatus[]>([]);
+  const [autoCloudProvider, setAutoCloudProvider] = useState<string>("");
+  const [autoCloudStatus, setAutoCloudStatus] = useState<string | null>(null);
+  const [autoCloudLink, setAutoCloudLink] = useState<string | null>(null);
+  const autoCloudProviderRef = useRef<string>("");
+  autoCloudProviderRef.current = autoCloudProvider;
+
+  useEffect(() => {
+    void apiClient
+      .getCloudProviders(preferences.actor)
+      .then((list) => setConnectedClouds(list.filter((p) => p.connected)))
+      .catch(() => setConnectedClouds([]));
+  }, [preferences.actor]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
@@ -107,6 +121,32 @@ export function CompressorView({
       if (terminal.has(progress.status)) {
         setActiveBatchId(null);
         void onBatchCompleted();
+        const targetCloud = autoCloudProviderRef.current;
+        if (targetCloud) {
+          const downloadableIds = progress.jobs
+            .filter((j) => j.status === "completed")
+            .map((j) => j.job_id);
+          if (downloadableIds.length > 0) {
+            setAutoCloudStatus(
+              `Auto-Sync: subiendo ${downloadableIds.length} archivo(s) a ${targetCloud}...`,
+            );
+            setAutoCloudLink(null);
+            void apiClient
+              .uploadBatchToCloud(targetCloud, downloadableIds, false, preferences.actor)
+              .then((res) => {
+                const firstUrl = res.uploaded.find((u) => u.web_url)?.web_url ?? null;
+                setAutoCloudLink(firstUrl);
+                setAutoCloudStatus(
+                  `Auto-Sync completado en ${targetCloud}: ${res.uploaded.length} archivo(s) guardado(s).`,
+                );
+              })
+              .catch((err: unknown) => {
+                setAutoCloudStatus(
+                  `Auto-Sync falló (${err instanceof Error ? err.message : "error de nube"}). Tus archivos locales siguen listos.`,
+                );
+              });
+          }
+        }
       }
     };
 
@@ -462,6 +502,77 @@ export function CompressorView({
           </p>
         </button>
       </section>
+
+      {/* Auto-Sync opcional a la nube (solo visible si el usuario tiene al menos 1 nube conectada) */}
+      {connectedClouds.length > 0 && (
+        <section
+          className="panel"
+          style={{ padding: "12px 16px", display: "grid", gap: 10 }}
+          aria-label="Sincronización automática en la nube"
+        >
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 10,
+            }}
+          >
+            <div>
+              <strong style={{ fontSize: 13 }}>
+                ☁️ Guardar automáticamente en la nube al terminar
+              </strong>
+              <p className="panel-subtitle" style={{ marginTop: 2 }}>
+                Si lo activas, los archivos validados se subirán solos a tu carpeta mensual{" "}
+                <code>Compresor Pro / AAAA-MM</code> sin duplicados.
+              </p>
+            </div>
+            <select
+              className="input"
+              style={{ minWidth: 210 }}
+              aria-label="Proveedor de subida automática"
+              value={autoCloudProvider}
+              onChange={(e) => {
+                setAutoCloudProvider(e.target.value);
+                setAutoCloudStatus(null);
+                setAutoCloudLink(null);
+              }}
+            >
+              <option value="">Solo guardar en este equipo</option>
+              {connectedClouds.map((c) => (
+                <option key={c.provider_id} value={c.provider_id}>
+                  Auto-subir a {c.display_name}
+                  {c.account_label ? ` (${c.account_label})` : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+          {autoCloudStatus && (
+            <div
+              className="alert alert-info"
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 10,
+              }}
+            >
+              <span>{autoCloudStatus}</span>
+              {autoCloudLink && (
+                <a
+                  href={autoCloudLink}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-secondary btn-sm"
+                >
+                  Abrir en la nube ↗
+                </a>
+              )}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Comparativa previa de estimación (solo si hay seleccionados) */}
       {selectionSummary.count > 0 && (

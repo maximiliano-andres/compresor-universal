@@ -8,11 +8,13 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 from uuid import uuid4
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import (
     FileResponse,
+    JSONResponse,
     PlainTextResponse,
     RedirectResponse,
     Response,
@@ -23,6 +25,7 @@ from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 from app.api.service import CompressorService
+from app.auth.service import AuthError, detect_provider_for_email
 from app.compression.audio.adapter import AudioCompressorAdapter
 from app.core import json_fast
 from app.core.config import Settings
@@ -55,12 +58,45 @@ class ProcessRequestBody(BaseModel):
     allow_lossy: bool = False
     preserve_metadata: bool = True
     actor: str = "local_user"
+    auto_cloud_provider: str | None = None
 
 
 class BulkDownloadRequestBody(BaseModel):
     """Lista de job_ids validados para descargar en un único archivo ZIP."""
 
     job_ids: list[str] = Field(min_length=1, max_length=5000)
+
+
+class CloudBatchUploadRequestBody(BaseModel):
+    """Subida masiva de resultados validados (individuales o empaquetados en ZIP) a la nube."""
+
+    job_ids: list[str] = Field(min_length=1, max_length=5000)
+    as_zip: bool = False
+    actor: str = "local_user"
+
+
+class EmailLoginRequestBody(BaseModel):
+    """Inicio de sesión por correo real (Google / Outlook) o envío de código 2FA por SMTP."""
+
+    email: str = Field(min_length=5, max_length=254)
+    provider_id: str | None = Field(default=None, pattern="^(gdrive|onedrive|email_otp)$")
+    prefer_otp: bool = False
+
+
+class Verify2FARequestBody(BaseModel):
+    """Verificación del código 2FA de 6 dígitos enviado por SMTP."""
+
+    challenge_id: str = Field(min_length=8, max_length=128)
+    code: str = Field(min_length=4, max_length=12)
+
+
+class Resend2FARequestBody(BaseModel):
+    """Solicitud de reenvío de código 2FA por correo SMTP."""
+
+    challenge_id: str = Field(min_length=8, max_length=128)
+
+
+_SESSION_COOKIE_NAME = "compresor_session"
 
 
 class StorageCleanupRequestBody(BaseModel):
@@ -99,9 +135,40 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     api.state.service = service
 
+    def _resolve_actor(request: Request, fallback: str = "local_user") -> str:
+        auth_email = getattr(request.state, "auth_email", None)
+        if isinstance(auth_email, str) and auth_email:
+            return auth_email
+        return fallback
+
     @api.middleware("http")
-    async def add_security_headers(request: Request, call_next: Any) -> Response:
-        response: Response = await call_next(request)
+    async def add_security_headers_and_auth(request: Request, call_next: Any) -> Response:
+        path = request.url.path
+        token = request.cookies.get(_SESSION_COOKIE_NAME)
+        session = service.auth.verify_session_token(token)
+        request.state.auth_email = session.email if session else None
+
+        if cfg.auth_enabled and path.startswith("/api/"):
+            is_public_api = (
+                path == "/api/health"
+                or path.startswith("/api/auth/")
+                or (
+                    path.startswith("/api/cloud/")
+                    and (path.endswith("/auth-url") or path.endswith("/callback"))
+                )
+            )
+            if not is_public_api and session is None:
+                response: Response = JSONResponse(
+                    status_code=401,
+                    content={
+                        "detail": "Sesión requerida. Inicia sesión con tu correo electrónico."
+                    },
+                )
+            else:
+                response = await call_next(request)
+        else:
+            response = await call_next(request)
+
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
@@ -241,7 +308,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @api.post("/api/process")
     def process_documents(body: ProcessRequestBody) -> dict[str, Any]:
         try:
-            return service.process_documents(
+            outcome = service.process_documents(
                 body.document_ids,
                 actor=body.actor,
                 allow_lossy=body.allow_lossy,
@@ -249,6 +316,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        if body.auto_cloud_provider:
+            uploaded: list[dict[str, Any]] = []
+            sync_errors: list[dict[str, str]] = []
+            for item in outcome.get("results", []):
+                if not item.get("downloadable"):
+                    continue
+                jid = str(item["job_id"])
+                path = service.get_download_path(jid)
+                if path is None:
+                    continue
+                sha_hex = service.storage.compute_sha256(path)
+                try:
+                    res = service.cloud.upload_validated_file(
+                        body.auto_cloud_provider,
+                        local_path=path,
+                        sha256_hex=sha_hex,
+                        actor=body.actor,
+                        job_id=jid,
+                    )
+                    uploaded.append(res.model_dump(mode="json"))
+                except CloudStorageError as exc:
+                    sync_errors.append({"job_id": jid, "error": str(exc)})
+            outcome["cloud_sync"] = {
+                "provider_id": body.auto_cloud_provider,
+                "uploaded": uploaded,
+                "errors": sync_errors,
+            }
+        return outcome
 
     @api.post("/api/batches/submit")
     async def submit_batch(body: ProcessRequestBody) -> dict[str, Any]:
@@ -370,55 +466,227 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Conectores independientes de almacenamiento en la nube (Google Drive, OneDrive, S3)
     @api.get("/api/cloud/providers")
     def list_cloud_providers(
+        request: Request,
         actor: str = Query(default="local_user"),
     ) -> list[dict[str, Any]]:
-        return [s.model_dump(mode="json") for s in service.cloud.list_statuses(actor=actor)]
+        effective = _resolve_actor(request, actor)
+        return [s.model_dump(mode="json") for s in service.cloud.list_statuses(actor=effective)]
+
+    @api.get("/api/cloud/quotas")
+    def list_cloud_quotas(
+        request: Request,
+        actor: str = Query(default="local_user"),
+    ) -> list[dict[str, Any]]:
+        effective = _resolve_actor(request, actor)
+        return [q.model_dump(mode="json") for q in service.cloud.list_quotas(actor=effective)]
+
+    @api.get("/api/cloud/uploads")
+    def list_cloud_uploads(
+        request: Request,
+        actor: str = Query(default="local_user"),
+    ) -> dict[str, list[dict[str, Any]]]:
+        effective = _resolve_actor(request, actor)
+        return service.cloud.list_uploads_by_job(actor=effective)
 
     @api.get("/api/cloud/{provider_id}/auth-url")
     def cloud_auth_url(
+        request: Request,
         provider_id: str,
         email: str | None = Query(default=None),
         actor: str = Query(default="local_user"),
     ) -> dict[str, str]:
+        effective = _resolve_actor(request, actor)
         try:
-            url = service.cloud.start_oauth(provider_id, login_hint=email, actor=actor)
+            url = service.cloud.start_oauth(provider_id, login_hint=email, actor=effective)
             return {"provider_id": provider_id, "auth_url": url}
         except (CloudNotConfiguredError, CloudAuthenticationError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except CloudStorageError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
 
-    @api.get("/api/cloud/{provider_id}/callback")
-    def cloud_oauth_callback(
-        provider_id: str,
-        code: str = Query(...),
-        state: str = Query(...),
-        actor: str | None = Query(default=None),
-    ) -> RedirectResponse:
+    @api.get("/api/auth/me")
+    def auth_me(request: Request) -> dict[str, Any]:
+        token = request.cookies.get(_SESSION_COOKIE_NAME)
+        session = service.auth.verify_session_token(token)
+        statuses = service.cloud.list_statuses(actor=session.email if session else "local_user")
+        oauth_providers = [
+            {
+                "provider_id": s.provider_id,
+                "display_name": s.display_name,
+                "configured": s.configured,
+                "connected": s.connected,
+                "account_label": s.account_label,
+            }
+            for s in statuses
+            if s.auth_type == "oauth2"
+        ]
+        return {
+            "auth_enabled": service.auth.auth_enabled,
+            "require_2fa": service.auth.require_2fa,
+            "smtp_configured": service.auth.smtp_configured,
+            "authenticated": session is not None,
+            "user": session.model_dump(mode="json") if session else None,
+            "oauth_providers": oauth_providers,
+        }
+
+    @api.post("/api/auth/login-email")
+    def auth_login_email(body: EmailLoginRequestBody) -> dict[str, Any]:
         try:
-            service.cloud.complete_oauth(provider_id, code=code, state=state, actor=actor)
-            return RedirectResponse(url="/?cloud_connected=" + provider_id, status_code=302)
-        except CloudAuthenticationError as exc:
-            raise HTTPException(status_code=401, detail=str(exc)) from exc
+            clean_email = service.auth.validate_email(body.email)
+        except AuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+        chosen = body.provider_id or detect_provider_for_email(clean_email) or "gdrive"
+        if body.prefer_otp or chosen == "email_otp":
+            try:
+                challenge = service.auth.create_2fa_challenge(
+                    email=clean_email, provider_id=chosen
+                )
+                return {"mode": "otp_required", "challenge": challenge.model_dump(mode="json")}
+            except AuthError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+        try:
+            url = service.cloud.start_oauth(chosen, login_hint=clean_email, actor=clean_email)
+            return {"mode": "oauth", "provider_id": chosen, "auth_url": url}
+        except (CloudNotConfiguredError, CloudAuthenticationError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         except CloudStorageError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
 
+    @api.post("/api/auth/2fa/verify")
+    def auth_verify_2fa(body: Verify2FARequestBody, response: Response) -> dict[str, Any]:
+        try:
+            session, token = service.auth.verify_2fa_challenge(
+                challenge_id=body.challenge_id, code=body.code
+            )
+        except AuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+        response.set_cookie(
+            key=_SESSION_COOKIE_NAME,
+            value=token,
+            httponly=True,
+            samesite="lax",
+            path="/",
+            max_age=cfg.auth_session_ttl_hours * 3600,
+        )
+        return {"authenticated": True, "user": session.model_dump(mode="json")}
+
+    @api.post("/api/auth/2fa/resend")
+    def auth_resend_2fa(body: Resend2FARequestBody) -> dict[str, Any]:
+        try:
+            challenge = service.auth.resend_2fa_challenge(body.challenge_id)
+            return {"challenge": challenge.model_dump(mode="json")}
+        except AuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    @api.post("/api/auth/logout")
+    def auth_logout(request: Request, response: Response) -> dict[str, bool]:
+        service.auth.revoke_session(request.cookies.get(_SESSION_COOKIE_NAME))
+        response.delete_cookie(key=_SESSION_COOKIE_NAME, path="/")
+        return {"logged_out": True}
+
+    @api.post("/api/auth/smtp/test")
+    def auth_smtp_test(
+        request: Request,
+        email: str | None = Query(default=None),
+    ) -> dict[str, str]:
+        target_email = email or getattr(request.state, "auth_email", None)
+        if not target_email:
+            raise HTTPException(
+                status_code=400,
+                detail="Indica un correo electrónico o inicia sesión para enviar la prueba SMTP.",
+            )
+        try:
+            service.auth.send_test_email(to_email=target_email)
+            return {"status": "sent", "recipient": target_email}
+        except AuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    @api.get("/api/cloud/{provider_id}/callback")
+    def cloud_oauth_callback(
+        provider_id: str,
+        code: str | None = Query(default=None),
+        state: str | None = Query(default=None),
+        error: str | None = Query(default=None),
+        error_description: str | None = Query(default=None),
+        actor: str | None = Query(default=None),
+    ) -> RedirectResponse:
+        if error:
+            msg = error_description or f"Autorización cancelada o denegada ({error})."
+            logger.warning(
+                "cloud_oauth_callback_provider_error",
+                module_folder=f"app/storage/cloud/{provider_id}",
+                provider=provider_id,
+                error=msg,
+            )
+            return RedirectResponse(url=f"/?{urlencode({'auth_error': msg})}", status_code=302)
+        if not code or not state:
+            err_qs = urlencode({"auth_error": "Respuesta OAuth incompleta. Intenta de nuevo."})
+            return RedirectResponse(url=f"/?{err_qs}", status_code=302)
+        try:
+            status = service.cloud.complete_oauth(provider_id, code=code, state=state, actor=actor)
+            real_email = status.account_label
+            if real_email and service.auth.auth_enabled:
+                if service.auth.require_2fa and service.auth.smtp_configured:
+                    challenge = service.auth.create_2fa_challenge(
+                        email=real_email, provider_id=provider_id
+                    )
+                    qs = urlencode(
+                        {
+                            "auth_2fa_challenge": challenge.challenge_id,
+                            "email": challenge.masked_email,
+                            "provider": provider_id,
+                            "ttl": str(challenge.expires_in_seconds),
+                        }
+                    )
+                    return RedirectResponse(url=f"/?{qs}", status_code=302)
+
+                _session, token = service.auth.issue_session(
+                    email=real_email, provider_id=provider_id, verified_2fa=False
+                )
+                redirect = RedirectResponse(
+                    url=f"/?cloud_connected={provider_id}", status_code=302
+                )
+                redirect.set_cookie(
+                    key=_SESSION_COOKIE_NAME,
+                    value=token,
+                    httponly=True,
+                    samesite="lax",
+                    path="/",
+                    max_age=cfg.auth_session_ttl_hours * 3600,
+                )
+                return redirect
+
+            return RedirectResponse(url="/?cloud_connected=" + provider_id, status_code=302)
+        except (CloudAuthenticationError, AuthError, CloudStorageError) as exc:
+            return RedirectResponse(
+                url=f"/?{urlencode({'auth_error': str(exc)})}",
+                status_code=302,
+            )
+
     @api.post("/api/cloud/{provider_id}/disconnect")
     def cloud_disconnect(
-        provider_id: str, actor: str = Query(default="local_user")
+        request: Request,
+        provider_id: str,
+        actor: str = Query(default="local_user"),
     ) -> dict[str, Any]:
+        effective = _resolve_actor(request, actor)
         try:
-            status = service.cloud.disconnect(provider_id, actor=actor)
+            status = service.cloud.disconnect(provider_id, actor=effective)
             return status.model_dump(mode="json")
         except CloudNotConfiguredError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @api.post("/api/cloud/{provider_id}/upload/{job_id}")
     def cloud_upload_result(
+        request: Request,
         provider_id: str,
         job_id: str,
         actor: str = Query(default="local_user"),
     ) -> dict[str, Any]:
+        effective = _resolve_actor(request, actor)
         path = service.get_download_path(job_id)
         if path is None:
             raise HTTPException(
@@ -431,7 +699,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 provider_id,
                 local_path=path,
                 sha256_hex=sha_hex,
-                actor=actor,
+                actor=effective,
                 job_id=job_id,
             )
             return res.model_dump(mode="json")
@@ -441,6 +709,73 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=401, detail=str(exc)) from exc
         except CloudStorageError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @api.post("/api/cloud/{provider_id}/upload-batch")
+    def cloud_upload_batch(
+        request: Request,
+        provider_id: str,
+        body: CloudBatchUploadRequestBody,
+    ) -> dict[str, Any]:
+        effective = _resolve_actor(request, body.actor)
+        if body.as_zip:
+            service.storage.staging_dir.mkdir(parents=True, exist_ok=True)
+            zip_name = f"lote_optimizado_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
+            tmp_zip = (service.storage.staging_dir / f"cloud_{uuid4().hex[:10]}.zip").resolve()
+            try:
+                count = service.create_results_zip(body.job_ids, target_zip=tmp_zip)
+                if count == 0:
+                    raise HTTPException(
+                        status_code=404,
+                        detail="Ninguno de los resultados seleccionados está aprobado para subir.",
+                    )
+                sha_hex = service.storage.compute_sha256(tmp_zip)
+                res = service.cloud.upload_validated_file(
+                    provider_id,
+                    local_path=tmp_zip,
+                    sha256_hex=sha_hex,
+                    remote_name=zip_name,
+                    actor=effective,
+                )
+                return {
+                    "provider_id": provider_id,
+                    "mode": "zip",
+                    "uploaded": [res.model_dump(mode="json")],
+                    "errors": [],
+                }
+            except CloudNotConfiguredError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except CloudAuthenticationError as exc:
+                raise HTTPException(status_code=401, detail=str(exc)) from exc
+            except CloudStorageError as exc:
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
+            finally:
+                tmp_zip.unlink(missing_ok=True)
+
+        uploaded: list[dict[str, Any]] = []
+        errors: list[dict[str, str]] = []
+        for job_id in body.job_ids:
+            path = service.get_download_path(job_id)
+            if path is None:
+                errors.append({"job_id": job_id, "error": "Resultado no disponible o no aprobado."})
+                continue
+            sha_hex = service.storage.compute_sha256(path)
+            try:
+                res = service.cloud.upload_validated_file(
+                    provider_id,
+                    local_path=path,
+                    sha256_hex=sha_hex,
+                    actor=effective,
+                    job_id=job_id,
+                )
+                uploaded.append(res.model_dump(mode="json"))
+            except CloudStorageError as exc:
+                errors.append({"job_id": job_id, "error": str(exc)})
+        return {
+            "provider_id": provider_id,
+            "mode": "files",
+            "uploaded": uploaded,
+            "errors": errors,
+        }
 
     @api.get("/api/audit")
     def query_audit(

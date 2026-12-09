@@ -5,6 +5,7 @@ from __future__ import annotations
 import secrets
 import time
 from contextlib import AbstractContextManager, nullcontext
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -17,6 +18,7 @@ from app.storage.cloud.base import (
     CloudAuthenticationError,
     CloudNotConfiguredError,
     CloudProviderStatus,
+    CloudQuotaInfo,
     CloudStorageProvider,
     CloudTransferError,
     CloudUploadResult,
@@ -186,23 +188,23 @@ class OneDriveProvider(CloudStorageProvider):
             expires_in = int(token_data.get("expires_in") or 3600)
 
             email = self._fetch_user_principal(client, access_token)
-            self._secrets.set(
-                self.provider_id,
-                {
-                    "access_token": access_token,
-                    "refresh_token": refresh_token,
-                    "expires_at": time.time() + expires_in - 60,
-                    "email": email,
-                },
-                actor=actor,
-            )
+            cred_payload = {
+                "access_token": access_token,
+                "refresh_token": refresh_token,
+                "expires_at": time.time() + expires_in - 60,
+                "email": email,
+            }
+            effective_actor = email.strip().lower() if (actor == "local_user" and email) else actor
+            self._secrets.set(self.provider_id, cred_payload, actor=effective_actor)
+            if actor == "local_user" and email and effective_actor != "local_user":
+                self._secrets.set(self.provider_id, cred_payload, actor="local_user")
             logger.info(
                 "onedrive_connected",
                 module_folder="app/storage/cloud/onedrive",
                 account=email or "desconocido",
-                actor=actor,
+                actor=effective_actor,
             )
-            return self.get_status(actor=actor)
+            return self.get_status(actor=effective_actor)
 
     def disconnect(self, *, actor: str = "local_user") -> None:
         self._secrets.delete(self.provider_id, actor=actor)
@@ -228,7 +230,10 @@ class OneDriveProvider(CloudStorageProvider):
         start = time.perf_counter()
         file_size = local_path.stat().st_size
         target_name = Path(remote_name or local_path.name).name
-        safe_remote = quote(f"{self._settings.onedrive_folder_name}/{target_name}", safe="/")
+        month_folder = datetime.now(UTC).strftime("%Y-%m")
+        safe_remote = quote(
+            f"{self._settings.onedrive_folder_name}/{month_folder}/{target_name}", safe="/"
+        )
 
         with self._client() as client:
             token = self._ensure_valid_access_token(client, actor=actor)
@@ -237,24 +242,62 @@ class OneDriveProvider(CloudStorageProvider):
 
         duration_ms = round((time.perf_counter() - start) * 1000.0, 2)
         remote_id = str(remote_meta.get("id") or "unknown")
+        web_url = str(remote_meta["webUrl"]) if remote_meta.get("webUrl") else None
+        remote_path = f"Apps/{self._settings.onedrive_folder_name}/{month_folder}/{target_name}"
         logger.info(
             "onedrive_upload_succeeded",
             module_folder="app/storage/cloud/onedrive",
             file_path=str(local_path),
             filename=target_name,
             remote_id=remote_id,
+            remote_path=remote_path,
             uploaded_bytes=file_size,
             duration_ms=duration_ms,
         )
         return CloudUploadResult(
             provider_id=self.provider_id,
             remote_id=remote_id,
-            remote_path=f"Apps/{self._settings.onedrive_folder_name}/{target_name}",
+            remote_path=remote_path,
             filename=target_name,
             uploaded_bytes=file_size,
             sha256_local=sha256_hex,
             duration_ms=duration_ms,
+            web_url=web_url,
         )
+
+    def get_quota(self, *, actor: str = "local_user") -> CloudQuotaInfo:
+        if not self.get_status(actor=actor).connected:
+            return CloudQuotaInfo(provider_id=self.provider_id, available=False)
+        try:
+            with self._client() as client:
+                token = self._ensure_valid_access_token(client, actor=actor)
+                res = client.get(
+                    f"{_GRAPH_BASE}/me/drive?$select=quota",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+            if res.status_code != 200:
+                return CloudQuotaInfo(provider_id=self.provider_id, available=False)
+            quota = res.json().get("quota") or {}
+            used = int(quota.get("used") or 0)
+            total = int(quota.get("total") or 0)
+            free = int(quota.get("remaining") or max(0, total - used))
+            used_pct = round((used / total) * 100.0, 1) if total > 0 else 0.0
+            return CloudQuotaInfo(
+                provider_id=self.provider_id,
+                available=total > 0 or used > 0,
+                used_bytes=used,
+                total_bytes=total,
+                free_bytes=free,
+                used_pct=min(100.0, used_pct),
+            )
+        except Exception as exc:
+            logger.warning(
+                "onedrive_quota_fetch_failed",
+                module_folder="app/storage/cloud/onedrive",
+                actor=actor,
+                error=str(exc),
+            )
+            return CloudQuotaInfo(provider_id=self.provider_id, available=False)
 
     def _ensure_valid_access_token(self, client: httpx.Client, *, actor: str = "local_user") -> str:
         creds = self._secrets.get(self.provider_id, actor=actor)

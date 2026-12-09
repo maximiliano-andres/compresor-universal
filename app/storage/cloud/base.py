@@ -54,6 +54,17 @@ class CloudProviderStatus(FrozenModel):
     notes: str = ""
 
 
+class CloudQuotaInfo(FrozenModel):
+    """Resumen de espacio usado y disponible en la cuenta de nube del usuario."""
+
+    provider_id: str
+    available: bool = False
+    used_bytes: int = Field(default=0, ge=0)
+    total_bytes: int = Field(default=0, ge=0)
+    free_bytes: int = Field(default=0, ge=0)
+    used_pct: float = Field(default=0.0, ge=0.0, le=100.0)
+
+
 class CloudUploadResult(FrozenModel):
     """Resultado verificable de subir un archivo validado a la nube."""
 
@@ -64,6 +75,8 @@ class CloudUploadResult(FrozenModel):
     uploaded_bytes: int = Field(ge=0)
     sha256_local: str
     duration_ms: float = Field(ge=0.0)
+    web_url: str | None = None
+    deduplicated: bool = False
 
 
 class CloudStorageProvider(ABC):
@@ -82,6 +95,11 @@ class CloudStorageProvider(ABC):
     @abstractmethod
     def get_status(self, *, actor: str = "local_user") -> CloudProviderStatus:
         """Devuelve el estado de configuración y conexión del usuario sin exponer secretos."""
+
+    def get_quota(self, *, actor: str = "local_user") -> CloudQuotaInfo:
+        """Consulta la cuota de almacenamiento de la cuenta si el proveedor la expone."""
+        _ = actor
+        return CloudQuotaInfo(provider_id=self.provider_id, available=False)
 
     @abstractmethod
     def build_auth_url(self, *, login_hint: str | None = None) -> tuple[str, str]:

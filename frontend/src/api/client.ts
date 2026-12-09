@@ -1,21 +1,28 @@
 import type {
   AuditRecord,
+  AuthMeResponse,
+  AuthUserSession,
   BatchProgress,
   BatchSubmitResponse,
+  CloudBatchUploadResponse,
   CloudProviderStatus,
+  CloudQuotaInfo,
+  CloudUploadHistoryEntry,
   CloudUploadResult,
   DashboardSummary,
   DiagnosticLogsResponse,
+  EmailLoginResponse,
   FormatsResponse,
   ProcessingResultItem,
   RegisteredDocument,
   StorageCleanupResponse,
   StorageStats,
+  TwoFactorChallengeInfo,
   UploadResponse,
 } from "../types/api";
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init);
+  const response = await fetch(url, { credentials: "same-origin", ...init });
   if (!response.ok) {
     let detail = `Error HTTP ${response.status}`;
     try {
@@ -31,6 +38,48 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const apiClient = {
   getHealth: () => requestJson<{ status: string; app: string }>("/api/health"),
+
+  getAuthMe: () => requestJson<AuthMeResponse>("/api/auth/me"),
+
+  loginWithEmail: (
+    email: string,
+    providerId?: "gdrive" | "onedrive" | "email_otp",
+    preferOtp = false,
+  ) =>
+    requestJson<EmailLoginResponse>("/api/auth/login-email", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email,
+        provider_id: providerId ?? null,
+        prefer_otp: preferOtp,
+      }),
+    }),
+
+  verify2FA: (challengeId: string, code: string) =>
+    requestJson<{ authenticated: boolean; user: AuthUserSession }>("/api/auth/2fa/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ challenge_id: challengeId, code }),
+    }),
+
+  resend2FA: (challengeId: string) =>
+    requestJson<{ challenge: TwoFactorChallengeInfo }>("/api/auth/2fa/resend", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ challenge_id: challengeId }),
+    }),
+
+  logout: () =>
+    requestJson<{ logged_out: boolean }>("/api/auth/logout", { method: "POST" }),
+
+  sendSmtpTest: (email?: string) => {
+    const query = email?.trim() ? `?email=${encodeURIComponent(email.trim())}` : "";
+    return requestJson<{ status: string; recipient: string }>(
+      `/api/auth/smtp/test${query}`,
+      { method: "POST" },
+    );
+  },
 
   getDashboard: () => requestJson<DashboardSummary>("/api/dashboard"),
 
@@ -122,6 +171,31 @@ export const apiClient = {
   getCloudProviders: (actor = "local_user") =>
     requestJson<CloudProviderStatus[]>(
       `/api/cloud/providers?actor=${encodeURIComponent(actor)}`,
+    ),
+
+  getCloudQuotas: (actor = "local_user") =>
+    requestJson<CloudQuotaInfo[]>(
+      `/api/cloud/quotas?actor=${encodeURIComponent(actor)}`,
+    ),
+
+  getCloudUploads: (actor = "local_user") =>
+    requestJson<Record<string, CloudUploadHistoryEntry[]>>(
+      `/api/cloud/uploads?actor=${encodeURIComponent(actor)}`,
+    ),
+
+  uploadBatchToCloud: (
+    providerId: string,
+    jobIds: string[],
+    asZip: boolean,
+    actor = "local_user",
+  ) =>
+    requestJson<CloudBatchUploadResponse>(
+      `/api/cloud/${encodeURIComponent(providerId)}/upload-batch`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ job_ids: jobIds, as_zip: asZip, actor }),
+      },
     ),
 
   getCloudAuthUrl: (providerId: string, email?: string, actor = "local_user") => {
