@@ -380,10 +380,12 @@ class IntegrityValidator:
                 p_proc = Presentation(str(processed))
                 slides_ok = len(p_orig.slides) == len(p_proc.slides)
                 texts_o = [
-                    [s.text for s in slide.shapes if s.has_text_frame] for slide in p_orig.slides
+                    [str(getattr(s, "text", "")) for s in slide.shapes if s.has_text_frame]
+                    for slide in p_orig.slides
                 ]
                 texts_p = [
-                    [s.text for s in slide.shapes if s.has_text_frame] for slide in p_proc.slides
+                    [str(getattr(s, "text", "")) for s in slide.shapes if s.has_text_frame]
+                    for slide in p_proc.slides
                 ]
                 sem_ok = slides_ok and texts_o == texts_p
                 semantic.append(

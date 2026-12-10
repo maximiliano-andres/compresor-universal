@@ -8,7 +8,7 @@ from typing import Any
 
 from app.core import json_fast
 
-_AUDIT_CSV_FIELDS = (
+_AUDIT_CSV_FIELDS: tuple[str, ...] = (
     "operation_id",
     "timestamp_utc",
     "actor",

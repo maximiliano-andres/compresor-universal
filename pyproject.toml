@@ -96,3 +96,10 @@ exclude = ["migrations/"]
 [[tool.mypy.overrides]]
 module = ["defusedxml.*", "openpyxl.*", "psutil.*", "mozjpeg_lossless_optimization.*", "python_calamine.*"]
 ignore_missing_imports = true
+
+[dependency-groups]
+dev = [
+    "bandit>=1.9.4",
+    "pylint>=4.2.0",
+    "pyright>=1.1.414",
+]

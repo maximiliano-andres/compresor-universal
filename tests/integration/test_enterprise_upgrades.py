@@ -179,9 +179,10 @@ def test_persistent_worker_pool_reused_across_consecutive_batches(tmp_path: Path
             bid = client.post("/api/batches/submit", json={"document_ids": [doc_id]}).json()[
                 "batch_id"
             ]
+            pr: dict[str, object] = {}
             for _ in range(50):
                 pr = client.get(f"/api/batches/{bid}").json()
                 if pr["status"] == "completed":
                     break
                 time.sleep(0.1)
-            assert pr["status"] == "completed"
+            assert pr.get("status") == "completed"
