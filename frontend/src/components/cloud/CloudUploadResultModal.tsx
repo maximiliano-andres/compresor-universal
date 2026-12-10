@@ -1,4 +1,5 @@
 import type { CloudUploadResult } from "../../types/api";
+import { useAccessibleDialog } from "../../hooks/useAccessibleDialog";
 import { formatBytes } from "../../utils/format";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -48,6 +49,7 @@ function StatusGlyph({ kind }: { kind: "success" | "partial" | "error" }) {
 }
 
 export function CloudUploadResultModal({ outcome, onClose }: CloudUploadResultModalProps) {
+  const dialogRef = useAccessibleDialog(outcome !== null, onClose);
   if (!outcome) return null;
 
   const okCount = outcome.uploaded.length;
@@ -91,7 +93,7 @@ export function CloudUploadResultModal({ outcome, onClose }: CloudUploadResultMo
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="cloud-result-card">
+      <div ref={dialogRef} tabIndex={-1} className="cloud-result-card">
         <div className="cloud-result-head">
           <div className="cloud-result-head-left">
             <div className={`cloud-result-icon ${statusKind}`} aria-hidden="true">

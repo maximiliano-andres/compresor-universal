@@ -2449,3 +2449,26 @@
   padding-top: 12px;
   border-top: 1px solid #e2e8f0;
 }
+
+/* Enlace de salto al contenido principal (WCAG 2.1 AA 2.4.1 / ISO 40500) */
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 16px;
+  z-index: 2000;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: #1d4ed8;
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 13px;
+  text-decoration: none;
+  box-shadow: 0 10px 25px rgba(29, 78, 216, 0.35);
+  transition: top 0.15s ease;
+}
+
+.skip-link:focus {
+  top: 14px;
+  outline: 3px solid #93c5fd;
+  outline-offset: 2px;
+}

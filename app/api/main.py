@@ -148,6 +148,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     upload_limiter = SlidingWindowRateLimiter(
         max_requests=cfg.upload_rate_limit_per_minute, window_seconds=60.0
     )
+    auth_limiter = SlidingWindowRateLimiter(max_requests=20, window_seconds=60.0)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -210,6 +211,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
         response.headers.setdefault("Content-Security-Policy", _CSP_HEADER)
+        response.headers.setdefault(
+            "Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()"
+        )
+        proto = request.headers.get("x-forwarded-proto", "").lower()
+        if request.url.scheme == "https" or proto == "https":
+            response.headers.setdefault(
+                "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+            )
         return response
 
     @api.get("/api/health")
@@ -628,7 +637,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @api.post("/api/auth/login-email")
-    def auth_login_email(body: EmailLoginRequestBody) -> dict[str, Any]:
+    def auth_login_email(request: Request, body: EmailLoginRequestBody) -> dict[str, Any]:
+        client_host = request.client.host if request.client else "local"
+        if not auth_limiter.allow(f"login:{client_host}"):
+            logger.warning(
+                "api_auth_rate_limited",
+                module_folder="app/api",
+                endpoint="/api/auth/login-email",
+                client_host=client_host,
+            )
+            raise HTTPException(
+                status_code=429,
+                detail="Demasiados intentos de inicio de sesión. Espera un minuto.",
+            )
         try:
             clean_email = service.auth.validate_email(body.email)
         except AuthError as exc:
@@ -656,6 +677,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def auth_verify_2fa(
         request: Request, body: Verify2FARequestBody, response: Response
     ) -> dict[str, Any]:
+        client_host = request.client.host if request.client else "local"
+        if not auth_limiter.allow(f"2fa:{client_host}"):
+            logger.warning(
+                "api_auth_rate_limited",
+                module_folder="app/api",
+                endpoint="/api/auth/2fa/verify",
+                client_host=client_host,
+            )
+            raise HTTPException(
+                status_code=429,
+                detail="Demasiados intentos de verificación 2FA. Espera un minuto.",
+            )
         try:
             session, token = service.auth.verify_2fa_challenge(
                 challenge_id=body.challenge_id, code=body.code
@@ -675,7 +708,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"authenticated": True, "user": session.model_dump(mode="json")}
 
     @api.post("/api/auth/2fa/resend")
-    def auth_resend_2fa(body: Resend2FARequestBody) -> dict[str, Any]:
+    def auth_resend_2fa(request: Request, body: Resend2FARequestBody) -> dict[str, Any]:
+        client_host = request.client.host if request.client else "local"
+        if not auth_limiter.allow(f"2fa_resend:{client_host}"):
+            raise HTTPException(
+                status_code=429,
+                detail="Demasiadas solicitudes de reenvío. Espera un minuto.",
+            )
         try:
             challenge = service.auth.resend_2fa_challenge(body.challenge_id)
             return {"challenge": challenge.model_dump(mode="json")}

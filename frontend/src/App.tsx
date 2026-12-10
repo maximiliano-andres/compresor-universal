@@ -352,6 +352,9 @@ export function App() {
 
   return (
     <div className="app-shell">
+      <a href="#main-content" className="skip-link">
+        Saltar al contenido principal
+      </a>
       <Sidebar
         activeRoute={activeRoute}
         uiMode={uiMode}
@@ -379,7 +382,7 @@ export function App() {
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
         />
 
-        <main className="main-content">
+        <main id="main-content" tabIndex={-1} className="main-content">
           <Suspense
             fallback={
               <div className="surface-card" style={{ padding: 24, textAlign: "center" }}>

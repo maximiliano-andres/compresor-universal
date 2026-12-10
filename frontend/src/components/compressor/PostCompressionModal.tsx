@@ -9,6 +9,7 @@ import {
   CloudUploadResultModal,
   type CloudUploadOutcome,
 } from "../cloud/CloudUploadResultModal";
+import { useAccessibleDialog } from "../../hooks/useAccessibleDialog";
 
 interface PostCompressionModalProps {
   open: boolean;
@@ -89,6 +90,9 @@ export function PostCompressionModal({
   const [clearing, setClearing] = useState(false);
   const [clearedDone, setClearedDone] = useState(false);
   const [resultsByJob, setResultsByJob] = useState<Record<string, ProcessingResultItem>>({});
+  const dialogRef = useAccessibleDialog(open && !uploadingCloudLabel && !cloudOutcome, onClose, {
+    closeOnEscape: !uploadingCloudLabel && !cloudOutcome,
+  });
 
   useEffect(() => {
     if (!open || !progress) return;
@@ -278,7 +282,7 @@ export function PostCompressionModal({
         aria-modal="true"
         aria-label="Resumen y acciones tras compresión"
       >
-        <div className="post-comp-card">
+        <div ref={dialogRef} tabIndex={-1} className="post-comp-card">
           {/* Cabecera visual limpia */}
           <div className="post-comp-head">
             <div className="post-comp-head-left">
