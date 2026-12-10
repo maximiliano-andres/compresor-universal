@@ -30,7 +30,7 @@ from app.storage.cloud.secrets import CloudSecretStore
 logger = get_logger(__name__)
 
 _GDRIVE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
-_GDRIVE_TOKEN_URL = "https://oauth2.googleapis.com/token"  # noqa: S105
+_GDRIVE_TOKEN_URL = "https://oauth2.googleapis.com/token"  # nosec B105  # noqa: S105
 _GDRIVE_USERINFO_URL = "https://www.googleapis.com/oauth2/v2/userinfo"
 _GDRIVE_FILES_URL = "https://www.googleapis.com/drive/v3/files"
 _GDRIVE_ABOUT_URL = "https://www.googleapis.com/drive/v3/about?fields=storageQuota"

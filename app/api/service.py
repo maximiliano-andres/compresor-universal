@@ -268,7 +268,8 @@ class CompressorService:
 
             with self.db.session_scope() as session:
                 db_job = session.get(JobORM, job_id)
-                assert db_job is not None
+                if db_job is None:
+                    raise RuntimeError(f"Job no encontrado al persistir resultado: {job_id}")
                 db_job.status = str(job_status)
                 db_job.technique = algorithm
                 db_job.finished_at = finished_at

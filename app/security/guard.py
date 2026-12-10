@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
+import subprocess  # nosec B404
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from app.core.config import Settings
@@ -171,7 +171,7 @@ class SecurityGuard:
 
         effective_timeout = timeout_seconds or self._settings.job_timeout_seconds
         try:
-            return subprocess.run(  # noqa: S603
+            return subprocess.run(  # nosec B603  # noqa: S603
                 args,
                 cwd=str(cwd) if cwd is not None else None,
                 shell=False,

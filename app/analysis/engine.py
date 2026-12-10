@@ -75,6 +75,7 @@ class FileAnalysisEngine:
 
     def analyze(self, path: Path, detected: DetectedFile) -> FileAnalysis:
         """Produce un ``FileAnalysis`` inmutable y auditable sin modificar el archivo."""
+        _ = path
         sha256 = self._storage.compute_sha256(detected.path)
         spec = FORMAT_CATALOG.get(detected.detected_format, FORMAT_CATALOG["unknown"])
         entropy = compute_sampled_entropy(detected.path, detected.file_size)
@@ -220,7 +221,7 @@ class FileAnalysisEngine:
                         embedded_images_bytes += info.compress_size
                     if lower_name.startswith("docprops/") or lower_name == "meta.xml":
                         metadata_bytes += info.compress_size
-                    if ext == ".xml" or ext == ".rels":
+                    if ext in {".xml", ".rels"}:
                         xml_bytes += info.file_size
 
                     if info.file_size > 0:

@@ -60,10 +60,12 @@ class OneDriveProvider(CloudStorageProvider):
         return bool(self._settings.onedrive_client_id and self._settings.onedrive_client_secret)
 
     def _auth_endpoint(self) -> str:
-        return f"https://login.microsoftonline.com/{self._settings.onedrive_tenant_id}/oauth2/v2.0/authorize"
+        tenant = self._settings.onedrive_tenant_id
+        return f"https://login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize"
 
     def _token_endpoint(self) -> str:
-        return f"https://login.microsoftonline.com/{self._settings.onedrive_tenant_id}/oauth2/v2.0/token"
+        tenant = self._settings.onedrive_tenant_id
+        return f"https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"
 
     def get_status(self, *, actor: str = "local_user") -> CloudProviderStatus:
         creds = self._secrets.get(self.provider_id, actor=actor)

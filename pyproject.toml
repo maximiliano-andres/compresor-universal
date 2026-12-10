@@ -97,6 +97,24 @@ exclude = ["migrations/"]
 module = ["defusedxml.*", "openpyxl.*", "psutil.*", "mozjpeg_lossless_optimization.*", "python_calamine.*"]
 ignore_missing_imports = true
 
+[tool.pylint.main]
+extension-pkg-allow-list = ["orjson", "oxipng"]
+jobs = 0
+
+[tool.pylint.format]
+max-line-length = 100
+
+[tool.pylint.basic]
+docstring-min-length = 5
+
+[tool.pylint.messages_control]
+disable = [
+    "too-few-public-methods",
+    "duplicate-code",
+    "broad-exception-caught",
+    "import-outside-toplevel",
+]
+
 [dependency-groups]
 dev = [
     "bandit>=1.9.4",
