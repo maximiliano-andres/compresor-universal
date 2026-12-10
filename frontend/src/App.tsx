@@ -42,15 +42,32 @@ const SettingsView = lazy(() =>
 export function App() {
   const [uiMode, setUiMode] = useState<UiMode>(() => {
     try {
+      const qMode = new URLSearchParams(window.location.search).get("mode");
+      if (qMode === "technical" || qMode === "simple") return qMode;
       const saved = window.localStorage.getItem("compresor_ui_mode");
       return saved === "technical" ? "technical" : "simple";
     } catch {
       return "simple";
     }
   });
-  const [activeRoute, setActiveRoute] = useState<NavRoute>(() =>
-    uiMode === "technical" ? "dashboard" : "compressor",
-  );
+  const [activeRoute, setActiveRoute] = useState<NavRoute>(() => {
+    try {
+      const qView = new URLSearchParams(window.location.search).get("view");
+      const valid: NavRoute[] = [
+        "dashboard",
+        "compressor",
+        "cloud",
+        "results",
+        "history",
+        "docs",
+        "settings",
+      ];
+      if (qView && valid.includes(qView as NavRoute)) return qView as NavRoute;
+    } catch {
+      // ignore
+    }
+    return uiMode === "technical" ? "dashboard" : "compressor";
+  });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [backendHealthy, setBackendHealthy] = useState(true);

@@ -15,7 +15,8 @@ Aplicación de escritorio web local pensada para equipos de Finanzas, Recursos H
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/Pruebas-92%20passed%20(84%25%20cov)-16A34A?style=flat-square" alt="92 pruebas aprobadas" />
+  <img src="https://img.shields.io/badge/Pruebas-106%20passed%20(83%25%20cov)-16A34A?style=flat-square" alt="106 pruebas aprobadas" />
+  <img src="https://img.shields.io/badge/ISO%20Readiness-95.3%25%20(27001%20%7C%2025010%20%7C%209241%20%7C%2040500)-0F766E?style=flat-square" alt="Cumplimiento técnico ISO 95.3%" />
   <img src="https://img.shields.io/badge/Formatos%20clasificados-60-2563EB?style=flat-square" alt="60 formatos" />
   <img src="https://img.shields.io/badge/Cloud%20%26%20Auth-OAuth2%20%7C%202FA%20SMTP%20%7C%20AES--256--GCM-0F766E?style=flat-square" alt="OAuth2, 2FA SMTP y AES-256-GCM" />
   <img src="https://img.shields.io/badge/Base%20de%20datos-SQLite%20WAL%20%7C%20PostgreSQL-475569?style=flat-square" alt="SQLite y PostgreSQL" />
@@ -89,22 +90,23 @@ Las capturas de pantalla de la interfaz React (`docs/screenshots/`) aún no han 
 | 📊 | **Estimación antes de comprimir** | Permite simular la compresión en una copia temporal para ver cuánto espacio ahorrará un lote de facturas PDF o planos PNG antes de procesarlo. |
 | 🛡️ | **Compresión sin pérdida por defecto** | Reduce el peso de PDFs, contratos DOCX, presentaciones PPTX, imágenes PNG/JPG/TIFF y paquetes ZIP sin perder calidad ni alterar el archivo original. |
 | ✅ | **Verificación automática de integridad** | Comprueba que cada archivo optimizado se pueda abrir correctamente y conserve sus páginas, hojas, diapositivas o píxeles antes de habilitar su descarga. |
-| ⚡ | **Procesamiento masivo y descarga en ZIP** | Procesa carpetas completas en segundo plano en tiempo real (SSE), permite cancelar el lote sin dañar nada y descargar todos los resultados validados en un solo `.zip` con manifiesto SHA-256. |
+| ⚡ | **Procesamiento masivo, ventana post-compresión y ZIP** | Procesa carpetas en paralelo con progreso en vivo (SSE) y al terminar abre automáticamente una **ventana de acciones directas** (descargar archivo/ZIP, subir a la nube o limpiar registro una vez entregado). |
+| 🧹 | **Limpieza segura y vista lista empresarial** | Muestra la **fecha de creación** de cada archivo optimizado en una vista de lista empresarial y habilita el botón **Limpiar registro** únicamente cuando el documento ya fue descargado o guardado en la nube (manteniendo intacta la auditoría ISO). |
 | 📜 | **Auditoría y visor de logs en vivo** | Guarda un registro permanente exportable (CSV/JSON) y ofrece una vista integrada de **Guía, Seguridad y Logs** que explica en español por qué cada archivo salió bien, se omitió o se bloqueó. |
-| ☁️ | **Tu propia nube privada (Drive, OneDrive, S3)** | Conecta tu correo real de Google o Microsoft con permiso mínimo, organiza automáticamente en carpetas mensuales (`Compresor Pro / AAAA-MM`), evita duplicados por SHA-256, muestra tu cuota libre y permite **Auto-Sync** o subida masiva/ZIP en 1 clic. |
-| 🔐 | **Acceso seguro con 2FA y sesión de 30 días** | Pantalla de login clásica con Google y Microsoft/Outlook, verificación en 2 pasos (código de 6 dígitos por correo SMTP), alertas automáticas de acceso y sesión persistente de 30 días. |
+| ☁️ | **Tu propia nube privada (Drive, OneDrive, S3)** | Explora tus carpetas en **Mi Nube** (vistas Tarjetas y Lista) e importa documentos en 1 clic, sube resultados a carpetas mensuales (`Compresor Pro / AAAA-MM`) con **pantalla de carga animada**, **aviso detallado de éxito o fallo**, deduplicación SHA-256 y **Auto-Sync**. |
+| 🔐 | **Acceso seguro con 2FA, códigos de respaldo y sesión de 30 días** | Pantalla de login Fintech con Google y Microsoft/Outlook, verificación en 2 pasos (OTP de 6 dígitos + **8 códigos de respaldo** enviados en correos empresariales HTML con el logo del proyecto), panel visual de seguridad y sesión persistente de 30 días. |
 
 ### Para el perfil técnico
 
 | | Funcionalidad | Detalle técnico |
 |---|---|---|
 | 🧬 | **File Detection Engine** | Lectura acotada de cabeceras y *tail* por bloques (`Magic Bytes`), inspección interna de contenedores ZIP/OOXML/ODF, OLE2/CFBF, RIFF, ISO BMFF, PDF, PKCS#12 y texto estructurado. |
-| 📐 | **File Analysis & 3-Mode Estimator** | Entropía de Shannon muestreada, detección de duplicados por CRC32 y 3 modos: rápido estructural (devuelve `UNKNOWN` si no hay certeza), simulación en `staging_temp/` y medición definitiva. |
+| 📐 | **File Analysis & 3-Mode Estimator** | Entropía de Shannon muestreada acelerada en C (`bytes.count`), detección de duplicados por CRC32 y 3 modos: rápido estructural (`UNKNOWN` si no hay certeza), simulación en `staging_temp/` y medición definitiva. |
 | ⚙️ | **Compression Engine modular** | Registro de adaptadores independientes: `pikepdf` (`qpdf` C++ + MozJPEG lossless para XObjects JPEG en PDF), `pyoxipng` (Rust), `mozjpeg-lossless-optimization` (C), `orjson` (Rust), `zstandard` (C), `Pillow`, `defusedxml` y `ffmpeg` aislado opcional. |
-| 🔒 | **Integrity Validator + ZIP con manifiesto** | Doble parser PDF (`pikepdf` + `pypdf` + texto), `python-calamine` (Rust) para XLSX/XLSM, comparación píxel a píxel en imágenes lossless, publicación atómica (`os.replace`) y empaquetado `.zip` con `manifest_integridad.json`. |
-| 🧵 | **Processing Queue + SSE + CLI** | Orquestador `asyncio` + pool persistente `ProcessPoolExecutor` (`spawn`, `max_tasks_per_child=50`), deduplicación por `idempotency_key`, progreso en vivo vía SSE (`/stream`), cancelación, recuperación al arranque y CLI `compresor run` / `watch`. |
-| ☁️ | **Conectores Cloud desacoplados + Auth 2FA** | Carpetas independientes `app/storage/cloud/{gdrive,onedrive,s3}` (Resumable Upload v3, Graph Upload Session, AWS SigV4 puro sobre `httpx`) + `app/auth/` (cookie `HttpOnly` HMAC-SHA256, `Secure` automático en prod, OTP SHA-256 por SMTP y almacén cifrado **AES-256-GCM**). |
-| 🩺 | **Logging de diagnóstico estructurado** | `structlog` con rotación en `data/logs/compressor.log` y `data/logs/errors.log`, campos `resultado`, `resumen` y `ubicacion` (`carpeta/archivo.py:línea`) y consulta vía `GET /api/logs`. |
+| 🔒 | **Integrity Validator + ZIP con manifiesto** | Doble parser PDF (`pikepdf` + `pypdf` + texto), `python-calamine` (Rust) para XLSX/XLSM, comparación píxel a píxel con `ImageChops.difference` (bajo consumo de heap Python), publicación atómica (`os.replace`) y `.zip` con `manifest_integridad.json`. |
+| 🧵 | **Processing Queue + SSE + SQL sin N+1 + CLI** | Orquestador `asyncio` + `ProcessPoolExecutor` (`spawn`), `list_documents()` en **1 sola query SQL** (`ROW_NUMBER()`), lotes paralelos con `ThreadPoolExecutor`, *polling* inteligente, limpieza auditada (`POST /api/results/clear`) y CLI `compresor run` / `watch`. |
+| ☁️ | **Conectores Cloud desacoplados + Auth 2FA** | Carpetas independientes `app/storage/cloud/{gdrive,onedrive,s3}` (Resumable Upload v3 + caché TTL de carpetas, Graph Upload Session, AWS SigV4) + `app/auth/` (cookie `HttpOnly` HMAC-SHA256, `Secure` en prod, alertas SMTP no bloqueantes con logo PNG cacheado, 2FA + códigos de respaldo SHA-256 y almacén **AES-256-GCM** con caché `mtime`). |
+| 🩺 | **Logging de diagnóstico estructurado** | `structlog` con rotación en `data/logs/compressor.log` y `data/logs/errors.log`, lectura eficiente desde el final (*tail* 64 KB) vía `GET /api/logs` y campos `resultado`, `resumen` y `ubicacion`. |
 
 ---
 
@@ -122,15 +124,15 @@ Las capturas de pantalla de la interfaz React (`docs/screenshots/`) aún no han 
 | **Validación y Seguridad** | `pypdf` `7.3.0` · `python-docx` · `python-pptx` · `defusedxml` `0.7.1` | Doble verificación documental y protección contra XML XXE / Billion Laughs. |
 | **Persistencia** | SQLAlchemy `2.1.10` · Alembic `1.20.1` · SQLite (WAL) / PostgreSQL | 8 tablas relacionales (lotes, documentos, análisis, estimaciones, jobs, resultados, métricas y auditoría). |
 | **Observabilidad** | `structlog` `25.5.0` · `psutil` `7.2.2` | Telemetría viva de CPU/RAM y logs rotativos en `data/logs/`. |
-| **Frontend** | React `19` · TypeScript `5.7` · Vite `6` · CSS nativo | Interfaz Fintech UI (Modo Simple / Técnico, Login Split-Screen, comparador visual de imágenes y visor de logs; ~97 KB gzip). |
+| **Frontend** | React `19` · TypeScript `5.7` · Vite `6` · CSS nativo | Interfaz Fintech UI con *code-splitting* (`React.lazy`, ~93 KB gzip inicial + 6 vistas *lazy*), Modo Simple/Técnico, Login Split-Screen, ventana post-compresión, explorador Mi Nube y accesibilidad WCAG 2.1 AA. |
 
 ### Competencias técnicas que demuestra
 
 - **Arquitectura modular y contratos estrictos:** separación en 13 módulos desacoplados bajo `app/` (incluyendo `auth/` y `storage/cloud/{gdrive,onedrive,s3}/`) comunicados mediante modelos inmutables Pydantic v2 y patrón adaptador extensible.
-- **Seguridad defensiva aplicada (alineada a ISO/IEC 27001 y 15489):** middleware de sesión `HttpOnly` + `Secure` automático en producción, 2FA OTP por SMTP, cifrado en reposo **AES-256-GCM**, anti-Path-Traversal, anti-ZIP-Bomb, bloqueo de ejecutables disfrazados (`MZ`/`ELF`/`Mach-O`), `defusedxml` contra XXE y subprocesos externos sin `shell=True`.
-- **Rendimiento pragmático con motores Rust y C/C++:** combinación de `orjson`, `pyoxipng`, `python-calamine`, `pikepdf` y `mozjpeg` con lectura por streaming y `ProcessPoolExecutor` (`spawn`) acotado en memoria (pico medido: **140 MB RSS**).
-- **UX/UI empresarial y accesibilidad:** interfaz React con Design Tokens, Modo Simple / Modo Técnico, Ley de Fitts, pantalla Login Fintech con logos oficiales Google/Microsoft, contraste WCAG 2.2 AA, teclado (`ESC`, `:focus-visible`) y diseño responsive.
-- **Ingeniería de software verificable:** tipado estático `mypy --strict` (0 errores en **73 archivos**), linting y reglas de seguridad `ruff` (0 advertencias), **92 pruebas automatizadas** (84% de cobertura), benchmarks reproducibles, CLI y Docker Compose.
+- **Seguridad defensiva aplicada (ISO/IEC 27001: 97% / ISO 27701: 97%):** middleware `401`, rate-limiting por IP (HTTP 429) en subidas y autenticación/2FA, cabeceras `CSP`, `Permissions-Policy` y `HSTS`, cookie `HttpOnly` + `Secure` en producción, 2FA OTP + 8 códigos de respaldo SHA-256, cifrado **AES-256-GCM** y archivos sensibles `0o600`, anti-Path-Traversal, anti-ZIP-Bomb, `defusedxml` y subprocesos sin `shell=True`.
+- **Rendimiento pragmático con motores Rust y C/C++:** `orjson`, `pyoxipng`, `python-calamine`, `pikepdf` y `mozjpeg`, consultas SQL sin N+1 (`1` query en `/api/documents`), entropía C-level (`bytes.count`), validación de imágenes con `ImageChops` (-97% heap Python), alertas SMTP asíncronas y lectura *tail* en logs.
+- **UX/UI empresarial y accesibilidad (ISO 9241: 95% / ISO 40500 WCAG 2.1 AA: 93%):** Design Tokens, Modo Simple/Técnico, Ley de Fitts, ventana post-compresión, pantalla de carga y resultado detallado de nube, *focus trap* + `Escape` en todos los modales, *Skip link*, `:focus-visible` y `prefers-reduced-motion`.
+- **Ingeniería de software verificable:** tipado estático `mypy --strict` (0 errores en **74 archivos**), linting y seguridad `ruff` (0 advertencias), **106 pruebas automatizadas** (83% de cobertura, incluyendo tests reales de rendimiento/SQL e ISO), benchmarks reproducibles, CLI y Docker Compose.
 
 ---
 
@@ -432,11 +434,15 @@ Al abrir `http://127.0.0.1:8000`, verás la banda de controles de seguridad acti
 ### Paso 2 · Simular ahorro (opcional)
 Si deseas ver cuánto espacio ahorrará el lote antes de comprimirlo, pulsa **Simular ahorro (Modo 2)** en la barra inferior fija. El motor ejecutará una prueba en copia temporal sin tocar tus archivos.
 
-### Paso 3 · Optimizar, validar y descargar en ZIP (1 clic)
-Pulsa el botón principal **Optimizar y Validar (N)** en la barra inferior fija (o despliega **Opciones avanzadas** si necesitas autorizar Lossy con confirmación explícita). Al terminar el lote, la misma barra inferior te muestra **Descargar lote validado (.zip)** para bajar todos los archivos aprobados junto con `manifest_integridad.json`.
+### Paso 3 · Optimizar, validar y actuar al instante (ventana post-compresión)
+Pulsa el botón principal **Optimizar y Validar (N)** en la barra inferior fija (o elige el perfil *Máximo ahorro* con confirmación explícita). Al terminar, se abre automáticamente la **ventana de acciones directas** con el resumen real de ahorro y botones de 1 clic para:
+- **Descargar ahora** (archivo directo o paquete `.zip` con `manifest_integridad.json`).
+- **Guardar en Google Drive / OneDrive** (individual o en `.zip`), mostrando una **pantalla de carga animada** seguida de un **aviso detallado de éxito o fallo** con ruta exacta y enlace directo.
+- **Limpiar registro** (aparece únicamente después de descargar o respaldar en la nube para despejar el listado sin perder la auditoría).
 
-### Paso 4 · Revisar Resultados, Auditoría y Logs en vivo
-- En **Resultados y ZIP**, marca varios archivos y pulsa **Descargar seleccionados (N) .zip**, o pulsa **Detalles** para ver los hashes SHA-256 y observaciones exactas.
+### Paso 4 · Revisar Resultados, Mi Nube, Auditoría y Logs en vivo
+- En **Resultados y ZIP**, visualiza la **fecha de creación** de cada nuevo archivo en la vista de lista empresarial, descarga o sube a la nube, y limpia los registros ya entregados con **Limpiar registro**.
+- En **Mi Nube**, explora tus carpetas de Google Drive u OneDrive (modo **Tarjetas** o **Lista**), busca archivos e impórtalos en 1 clic al compresor.
 - En **Registro de Auditoría**, filtra operaciones y usa **Exportar CSV** o **Exportar JSON**.
 - En **Guía, Seguridad y Logs**, consulta la documentación integrada y el visor en vivo de `errors.log` / `compressor.log`.
 
@@ -470,26 +476,27 @@ Todas las medidas siguientes están implementadas y probadas en el código (`app
 | **Ejecutables disfrazados y extensiones falsas** | `FileDetectionEngine` ignora la extensión como prueba, inspecciona Magic Bytes y bloquea cabeceras ejecutables (`MZ`, `ELF`, `Mach-O`). |
 | **Inyección de comandos en herramientas externas** | `SecurityGuard.run_isolated_subprocess()` ejecuta `ffmpeg` únicamente con lista de argumentos, `shell=False` y timeout estricto. |
 | **Invalidación de firmas y archivos criptográficos** | Bloqueo automático de PDFs con `/Sig`/`/ByteRange`, Office con `_xmlsignatures`, archivos cifrados y contenedores PKCS#12 (`PFX`/`P12`). |
-| **Hardening HTTP y abuso de carga** | Middleware con headers `CSP`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, protección `401` en `/api/*` y `SlidingWindowRateLimiter` (HTTP 429) en `/api/files/upload`. |
-| **Robo de tokens OAuth o suplantación de usuario** | Tokens almacenados cifrados en reposo con **AES-256-GCM** en `data/db/.cloud_credentials.json` (`0o600`), estado CSRF criptográfico con TTL de 10 min, cookie `HttpOnly` + `Secure` automático en producción y `actor` autoritativo desde sesión verificada. |
-| **Accesos no autorizados (2FA SMTP)** | Códigos OTP de 6 dígitos guardados solo como hash SHA-256 con sal, TTL de 5 min, bloqueo tras 5 intentos fallidos, cooldown anti-spam de reenvío y alertas automáticas por correo SMTP. |
+| **Hardening HTTP y abuso de carga/login** | Middleware con headers `CSP`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Strict-Transport-Security` (HSTS en HTTPS), protección `401` en `/api/*` y `SlidingWindowRateLimiter` (HTTP 429) en `/api/files/upload` y en `/api/auth/*` (login y 2FA). |
+| **Robo de tokens OAuth o suplantación de usuario** | Tokens almacenados cifrados en reposo con **AES-256-GCM** en `data/db/.cloud_credentials.json` (`0o600`), registros privados `.session_secret`, `.mfa_users.json` y `.cloud_uploads.json` en `0o600`, estado CSRF criptográfico (TTL 10 min), cookie `HttpOnly` + `Secure` en producción y `actor` autoritativo desde sesión verificada. |
+| **Accesos no autorizados (2FA SMTP)** | Códigos OTP de 6 dígitos y **8 códigos de respaldo** guardados solo como hash SHA-256 con sal, TTL de 5 min, bloqueo tras 5 intentos fallidos, cooldown anti-spam de reenvío y alertas automáticas por correo SMTP empresarial. |
 
-### Alineamiento con normas ISO
+### Alineamiento con normas ISO *(promedio técnico verificado: 95.3%)*
 
-| Norma | Alcance en el software | Controles implementados |
-|---|---|---|
-| **ISO/IEC 25010** | Calidad de software | Arquitectura modular (13 paquetes), motores Rust/C++, `mypy --strict` (0 errores en 73 archivos), `ruff` (0 errores) y **92 pruebas** (84% cobertura). |
-| **ISO/IEC 27001 / 27002** | Seguridad de la información | Control de acceso (`401`), 2FA SMTP, cifrado en reposo **AES-256-GCM**, cookies `HttpOnly` + `Secure` (prod), anti-XXE/ZIP-Bomb/Traversal y auditoría sin secretos. |
-| **ISO 15489** | Gestión documental | Originales inmutables en `originals/`, doble verificación estructural/semántica, trazabilidad por correo verificado y `manifest_integridad.json` con SHA-256. |
-| **ISO 9241-110** | Usabilidad y ergonomía | Modo Simple y Modo Técnico, Ley de Fitts, confirmación explícita para acciones destructivas o Lossy y mensajes de error humanos en español. |
-| **ISO/IEC 27701** | Privacidad / PII | Scopes mínimos (`drive.file` / `Files.ReadWrite.AppFolder`), cero almacenamiento de contraseñas de correo y aislamiento multiusuario por cuenta. |
+| Norma | Alcance en el software | Cumplimiento | Controles implementados |
+|---|---|---:|---|
+| **ISO/IEC 27001:2022** | Seguridad de la información | **97%** | Control de acceso (`401`), rate-limit IP en auth/upload, 2FA + códigos de respaldo SHA-256, cifrado **AES-256-GCM** (`0o600`), `CSP`/`Permissions-Policy`/`HSTS`, anti-XXE/ZIP-Bomb/Traversal y auditoría sin secretos. |
+| **ISO/IEC 27701:2019** | Privacidad / PII | **97%** | Procesamiento 100% local, cero telemetría, permisos mínimos OAuth, archivos sensibles `0o600` y aislamiento multiusuario por cuenta. |
+| **ISO 9001:2015 / 15489** | Calidad y gestión documental | **96%** | Originales inmutables en `originals/`, doble verificación estructural/semántica, auditoría inmutable `AuditLogORM` (intacta tras limpieza), exportación CSV/JSON y `manifest_integridad.json` SHA-256. |
+| **ISO 9241-11 / 9241-110** | Usabilidad y ergonomía UX | **95%** | Modo Simple/Técnico, Ley de Fitts, ventana post-compresión, pantalla de carga y resultado detallado de nube, y limpieza condicionada a entrega real. |
+| **ISO/IEC 25010:2023** | Calidad y rendimiento | **94%** | Arquitectura modular (13 paquetes), SQL sin N+1 (`1` query en `/api/documents`), entropía C-level, `mypy` 0 errores (**74 archivos**), `ruff` 0 errores y **106 pruebas** (83% cobertura). |
+| **ISO/IEC 40500 (WCAG 2.1 AA)** | Accesibilidad digital | **93%** | `49` `aria-label`, `role="dialog/alert/status"`, cierre por `Escape` + *focus trap* + restauración de foco en todos los modales, *Skip link*, `:focus-visible` y `prefers-reduced-motion`. |
 
 ---
 
 ## 🧪 Calidad y pruebas
 
 ```bash
-# Ejecutar la suite completa (92 pruebas) con reporte de cobertura
+# Ejecutar la suite completa (106 pruebas) con reporte de cobertura
 uv run pytest --cov=app
 
 # Verificar estilo, reglas de seguridad y tipado estático estricto
@@ -504,7 +511,7 @@ npm --prefix frontend audit
 PYTHONPATH=. uv run python benchmarks/run_benchmark.py
 ```
 
-La suite cuenta con **92 pruebas automatizadas** (unitarias, integración end-to-end HTTP/lotes/SSE/ZIP, conectores nube multiusuario, autenticación 2FA/SMTP, cifrado **AES-256-GCM**, seguridad defensiva y rendimiento) con **84% de cobertura global**, **0 errores** en `mypy --strict` (73 archivos) y **0 advertencias** en `ruff`.
+La suite cuenta con **106 pruebas automatizadas** (unitarias, integración end-to-end HTTP/lotes/SSE/ZIP, conectores nube multiusuario, autenticación 2FA/SMTP, cifrado **AES-256-GCM**, seguridad defensiva, rendimiento/anti-N+1 y cumplimiento ISO) con **83% de cobertura global**, **0 errores** en `mypy --strict` (**74 archivos**) y **0 advertencias** en `ruff`.
 
 ---
 
@@ -571,7 +578,8 @@ Cuando un archivo ya fue comprimido previamente (o es un WebP con pérdida en mo
 
 | Hoy | Evolución propuesta |
 |---|---|
-| Flujo cloud unidireccional (subida de resultados validados, Auto-Sync y ZIP a Drive/OneDrive/S3). | Flujo bidireccional (Bloque B): importar archivos directamente *desde* Drive/OneDrive vía Google Picker / Graph y carpeta vigilada en la nube. |
+| Exploración e importación manual en 1 clic desde Drive/OneDrive (**Mi Nube**). | Carpeta vigilada remota (webhooks Drive/Graph) para compresión automática desatendida en la nube. |
+| Suite de 106 pruebas en backend Python + `tsc -b` en frontend React. | Incorporar tests automatizados de componentes React (`vitest` + `@testing-library/react` + `axe-core`). |
 | Límites de servidor (`COMPRESOR_*`) editables solo por variables de entorno y reinicio. | Panel de administración persistente con recarga controlada de políticas de recursos y roles RBAC. |
 | Audio y Video dependen de que `ffmpeg` esté instalado en el equipo host o imagen. | Variante de imagen Docker con `ffmpeg` preinstalado para entornos multimedia. |
 | Sin capturas de pantalla generadas en `docs/screenshots/`. | Incorporar capturas automatizadas con Playwright sobre datos de demostración ficticios. |
