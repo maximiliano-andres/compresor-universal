@@ -16,6 +16,7 @@ Aplicación de escritorio web local pensada para equipos de Finanzas, Recursos H
 
 <p>
   <img src="https://img.shields.io/badge/Pruebas-106%20passed%20(83%25%20cov)-16A34A?style=flat-square" alt="106 pruebas aprobadas" />
+  <img src="https://img.shields.io/badge/Calidad-Pylint%209.81%2F10%20%7C%20Bandit%200%20%7C%20Pyright%200-15803D?style=flat-square" alt="Pylint 9.81/10, Bandit 0, Pyright 0" />
   <img src="https://img.shields.io/badge/ISO%20Readiness-95.3%25%20(27001%20%7C%2025010%20%7C%209241%20%7C%2040500)-0F766E?style=flat-square" alt="Cumplimiento técnico ISO 95.3%" />
   <img src="https://img.shields.io/badge/Formatos%20clasificados-60-2563EB?style=flat-square" alt="60 formatos" />
   <img src="https://img.shields.io/badge/Cloud%20%26%20Auth-OAuth2%20%7C%202FA%20SMTP%20%7C%20AES--256--GCM-0F766E?style=flat-square" alt="OAuth2, 2FA SMTP y AES-256-GCM" />
@@ -65,7 +66,7 @@ Las capturas de pantalla de la interfaz React (`docs/screenshots/`) aún no han 
 - `04-resultados.png` — **Resultados Validados**: comparación Antes/Después, modal de hashes SHA-256 y descarga.
 - `05-auditoria-configuracion.png` — **Historial y Configuración**: filtros, exportación CSV/JSON y matriz de 60 formatos.
 
-<!-- Galería preparada (descomentar al agregar los archivos en docs/screenshots/):
+Galería preparada (descomentar al agregar los archivos en docs/screenshots/):
 <table>
   <tr>
     <td><img src="docs/screenshots/01-dashboard.png" alt="Dashboard Ejecutivo" /><br /><strong>Dashboard Ejecutivo:</strong> KPIs reales, anillo de reducción y actividad reciente (datos ficticios).</td>
@@ -76,7 +77,7 @@ Las capturas de pantalla de la interfaz React (`docs/screenshots/`) aún no han 
     <td><img src="docs/screenshots/04-resultados.png" alt="Resultados Validados" /><br /><strong>Resultados:</strong> comparativa Antes/Después, hashes SHA-256 y descarga segura (datos ficticios).</td>
   </tr>
 </table>
--->
+
 
 ---
 
@@ -132,7 +133,7 @@ Las capturas de pantalla de la interfaz React (`docs/screenshots/`) aún no han 
 - **Seguridad defensiva aplicada (ISO/IEC 27001: 97% / ISO 27701: 97%):** middleware `401`, rate-limiting por IP (HTTP 429) en subidas y autenticación/2FA, cabeceras `CSP`, `Permissions-Policy` y `HSTS`, cookie `HttpOnly` + `Secure` en producción, 2FA OTP + 8 códigos de respaldo SHA-256, cifrado **AES-256-GCM** y archivos sensibles `0o600`, anti-Path-Traversal, anti-ZIP-Bomb, `defusedxml` y subprocesos sin `shell=True`.
 - **Rendimiento pragmático con motores Rust y C/C++:** `orjson`, `pyoxipng`, `python-calamine`, `pikepdf` y `mozjpeg`, consultas SQL sin N+1 (`1` query en `/api/documents`), entropía C-level (`bytes.count`), validación de imágenes con `ImageChops` (-97% heap Python), alertas SMTP asíncronas y lectura *tail* en logs.
 - **UX/UI empresarial y accesibilidad (ISO 9241: 95% / ISO 40500 WCAG 2.1 AA: 93%):** Design Tokens, Modo Simple/Técnico, Ley de Fitts, ventana post-compresión, pantalla de carga y resultado detallado de nube, *focus trap* + `Escape` en todos los modales, *Skip link*, `:focus-visible` y `prefers-reduced-motion`.
-- **Ingeniería de software verificable:** tipado estático `mypy --strict` (0 errores en **74 archivos**), linting y seguridad `ruff` (0 advertencias), **106 pruebas automatizadas** (83% de cobertura, incluyendo tests reales de rendimiento/SQL e ISO), benchmarks reproducibles, CLI y Docker Compose.
+- **Ingeniería de software verificable:** tipado estático `mypy --strict` (0 errores en **74 archivos**) + `pyright` (**0 errores, 0 warnings**), linting `ruff` (0 advertencias) + `pylint` (**9.81 / 10**, 0 errors/warnings), análisis de seguridad `bandit` (**0 issues**), **106 pruebas automatizadas** (83% de cobertura, incluyendo tests reales de rendimiento/SQL e ISO), benchmarks reproducibles, CLI y Docker Compose.
 
 ---
 
@@ -488,7 +489,7 @@ Todas las medidas siguientes están implementadas y probadas en el código (`app
 | **ISO/IEC 27701:2019** | Privacidad / PII | **97%** | Procesamiento 100% local, cero telemetría, permisos mínimos OAuth, archivos sensibles `0o600` y aislamiento multiusuario por cuenta. |
 | **ISO 9001:2015 / 15489** | Calidad y gestión documental | **96%** | Originales inmutables en `originals/`, doble verificación estructural/semántica, auditoría inmutable `AuditLogORM` (intacta tras limpieza), exportación CSV/JSON y `manifest_integridad.json` SHA-256. |
 | **ISO 9241-11 / 9241-110** | Usabilidad y ergonomía UX | **95%** | Modo Simple/Técnico, Ley de Fitts, ventana post-compresión, pantalla de carga y resultado detallado de nube, y limpieza condicionada a entrega real. |
-| **ISO/IEC 25010:2023** | Calidad y rendimiento | **94%** | Arquitectura modular (13 paquetes), SQL sin N+1 (`1` query en `/api/documents`), entropía C-level, `mypy` 0 errores (**74 archivos**), `ruff` 0 errores y **106 pruebas** (83% cobertura). |
+| **ISO/IEC 25010:2023** | Calidad y rendimiento | **94%** | Arquitectura modular (13 paquetes), SQL sin N+1 (`1` query en `/api/documents`), entropía C-level, `mypy`/`pyright`/`ruff`/`bandit` en **0**, `pylint` **9.81/10** y **106 pruebas** (83% cobertura). |
 | **ISO/IEC 40500 (WCAG 2.1 AA)** | Accesibilidad digital | **93%** | `49` `aria-label`, `role="dialog/alert/status"`, cierre por `Escape` + *focus trap* + restauración de foco en todos los modales, *Skip link*, `:focus-visible` y `prefers-reduced-motion`. |
 
 ---
@@ -499,9 +500,12 @@ Todas las medidas siguientes están implementadas y probadas en el código (`app
 # Ejecutar la suite completa (106 pruebas) con reporte de cobertura
 uv run pytest --cov=app
 
-# Verificar estilo, reglas de seguridad y tipado estático estricto
+# Verificar estilo, seguridad estática y tipado estricto
 uv run ruff check app tests benchmarks
 uv run mypy app
+uv run pyright .
+uv run pylint app
+uv run bandit -r app
 
 # Auditar vulnerabilidades en dependencias Python y Frontend
 uv run pip-audit
@@ -511,7 +515,7 @@ npm --prefix frontend audit
 PYTHONPATH=. uv run python benchmarks/run_benchmark.py
 ```
 
-La suite cuenta con **106 pruebas automatizadas** (unitarias, integración end-to-end HTTP/lotes/SSE/ZIP, conectores nube multiusuario, autenticación 2FA/SMTP, cifrado **AES-256-GCM**, seguridad defensiva, rendimiento/anti-N+1 y cumplimiento ISO) con **83% de cobertura global**, **0 errores** en `mypy --strict` (**74 archivos**) y **0 advertencias** en `ruff`.
+La suite cuenta con **106 pruebas automatizadas** (unitarias, integración end-to-end HTTP/lotes/SSE/ZIP, conectores nube multiusuario, autenticación 2FA/SMTP, cifrado **AES-256-GCM**, seguridad defensiva, rendimiento/anti-N+1 y cumplimiento ISO) con **83% de cobertura global**, **0 errores** en `mypy --strict` (**74 archivos**), **0 errores / 0 warnings** en `pyright`, **0 advertencias** en `ruff`, **9.81 / 10** en `pylint` (**0 errors/warnings**) y **0 issues** en `bandit`.
 
 ---
 
