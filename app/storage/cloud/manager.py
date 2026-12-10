@@ -256,3 +256,13 @@ class CloudStorageManager:
                 },
             )
         return result
+
+    def record_job_upload(
+        self,
+        result: CloudUploadResult,
+        *,
+        actor: str = "local_user",
+        job_id: str,
+    ) -> None:
+        """Asocia una subida cloud (p. ej. un lote ZIP) a un ``job_id`` específico."""
+        self._registry.record(result, actor=actor, job_id=job_id)

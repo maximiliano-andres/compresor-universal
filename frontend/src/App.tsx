@@ -431,7 +431,7 @@ export function App() {
               <ResultsView
                 results={results}
                 uiMode={uiMode}
-                actor={preferences.actor}
+                actor={authInfo?.user?.email ?? preferences.actor}
                 loading={loadingResults}
                 onRefresh={() => void refreshResults()}
               />

@@ -919,6 +919,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     remote_name=zip_name,
                     actor=effective,
                 )
+                for jid in body.job_ids:
+                    if service.get_download_path(jid) is not None:
+                        service.cloud.record_job_upload(res, actor=effective, job_id=jid)
                 return {
                     "provider_id": provider_id,
                     "mode": "zip",

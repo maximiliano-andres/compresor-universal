@@ -19,6 +19,10 @@ import { ComparisonBar } from "../components/ui/ComparisonBar";
 import { IconDownload, IconRefresh } from "../components/ui/Icons";
 import { ImageCompareSlider } from "../components/ui/ImageCompareSlider";
 import { Modal } from "../components/ui/Modal";
+import {
+  CloudUploadResultModal,
+  type CloudUploadOutcome,
+} from "../components/cloud/CloudUploadResultModal";
 
 interface ResultsViewProps {
   results: ProcessingResultItem[];
@@ -29,10 +33,11 @@ interface ResultsViewProps {
 }
 
 const DOWNLOADED_STORAGE_KEY = "compresor_downloaded_jobs_v1";
+const CLOUD_SAVED_STORAGE_KEY = "compresor_cloud_saved_jobs_v1";
 
-function loadDownloadedJobIds(): Set<string> {
+function loadStoredJobIds(storageKey: string): Set<string> {
   try {
-    const raw = window.localStorage.getItem(DOWNLOADED_STORAGE_KEY);
+    const raw = window.localStorage.getItem(storageKey);
     if (!raw) return new Set();
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
@@ -44,12 +49,29 @@ function loadDownloadedJobIds(): Set<string> {
   return new Set();
 }
 
-function saveDownloadedJobIds(ids: Set<string>): void {
+function saveStoredJobIds(storageKey: string, ids: Set<string>): void {
   try {
-    window.localStorage.setItem(DOWNLOADED_STORAGE_KEY, JSON.stringify(Array.from(ids).slice(-500)));
+    window.localStorage.setItem(storageKey, JSON.stringify(Array.from(ids).slice(-500)));
   } catch {
     // ignore storage errors
   }
+}
+
+interface CloudUploadProgressState {
+  providerLabel: string;
+  asZip: boolean;
+  files: { filename: string; size: number }[];
+  totalBytes: number;
+}
+
+function CloudUploadIcon() {
+  return (
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M16 16l-4-4-4 4" />
+      <path d="M12 12v9" />
+      <path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3" />
+    </svg>
+  );
 }
 
 function formatToneClass(fmt: string): string {
@@ -89,7 +111,10 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
   const [selectedDetail, setSelectedDetail] = useState<ProcessingResultItem | null>(null);
   const [selectedJobIds, setSelectedJobIds] = useState<Set<string>>(new Set());
   const [downloadedJobIds, setDownloadedJobIds] = useState<Set<string>>(() =>
-    loadDownloadedJobIds(),
+    loadStoredJobIds(DOWNLOADED_STORAGE_KEY),
+  );
+  const [cloudSavedJobIds, setCloudSavedJobIds] = useState<Set<string>>(() =>
+    loadStoredJobIds(CLOUD_SAVED_STORAGE_KEY),
   );
   const [downloadingZip, setDownloadingZip] = useState(false);
   const [clearingIds, setClearingIds] = useState<Set<string>>(new Set());
@@ -102,16 +127,39 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
   const [cloudUploadStatus, setCloudUploadStatus] = useState<string | null>(null);
   const [cloudUploadLink, setCloudUploadLink] = useState<string | null>(null);
   const [bulkCloudUploading, setBulkCloudUploading] = useState(false);
+  const [cloudUploadModal, setCloudUploadModal] = useState<CloudUploadProgressState | null>(null);
+  const [cloudOutcome, setCloudOutcome] = useState<CloudUploadOutcome | null>(null);
 
   const markAsDownloaded = useCallback((ids: string[]) => {
     if (ids.length === 0) return;
     setDownloadedJobIds((prev) => {
       const next = new Set(prev);
       for (const id of ids) next.add(id);
-      saveDownloadedJobIds(next);
+      saveStoredJobIds(DOWNLOADED_STORAGE_KEY, next);
       return next;
     });
   }, []);
+
+  const markAsCloudSaved = useCallback((ids: string[]) => {
+    if (ids.length === 0) return;
+    setCloudSavedJobIds((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) next.add(id);
+      saveStoredJobIds(CLOUD_SAVED_STORAGE_KEY, next);
+      return next;
+    });
+  }, []);
+
+  const providerDisplayName = useCallback(
+    (providerId: string) => {
+      const found = connectedClouds.find((c) => c.provider_id === providerId);
+      if (found) return found.display_name;
+      if (providerId === "gdrive") return "Google Drive";
+      if (providerId === "onedrive") return "Microsoft OneDrive";
+      return providerId.toUpperCase();
+    },
+    [connectedClouds],
+  );
 
   const loadCloudState = useCallback(async () => {
     try {
@@ -131,20 +179,46 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
   }, [loadCloudState]);
 
   const handleUploadToCloud = async (providerId: string, jobId: string) => {
-    setCloudUploadStatus(`Subiendo a ${providerId}...`);
+    const label = providerDisplayName(providerId);
+    const targetItem = results.find((r) => r.job_id === jobId);
+    setCloudUploadStatus(`Subiendo a ${label}...`);
     setCloudUploadLink(null);
     setCleanupNotice(null);
+    setCloudUploadModal({
+      providerLabel: label,
+      asZip: false,
+      files: targetItem
+        ? [{ filename: targetItem.filename, size: targetItem.final_size }]
+        : [{ filename: "Documento optimizado", size: 0 }],
+      totalBytes: targetItem?.final_size ?? 0,
+    });
     try {
       const res = await apiClient.uploadResultToCloud(providerId, jobId, actor);
+      markAsCloudSaved([jobId]);
       setCloudUploadStatus(
         res.deduplicated
           ? `Ya existía en la nube (sin duplicar): ${res.remote_path}`
           : `Guardado en ${res.remote_path}`,
       );
       setCloudUploadLink(res.web_url ?? null);
+      setCloudOutcome({
+        providerLabel: label,
+        mode: "single",
+        uploaded: [res],
+        errors: [],
+      });
       await loadCloudState();
     } catch (err) {
-      setCloudUploadStatus(err instanceof Error ? err.message : "Error subiendo a la nube.");
+      const msg = err instanceof Error ? err.message : "Error subiendo a la nube.";
+      setCloudUploadStatus(msg);
+      setCloudOutcome({
+        providerLabel: label,
+        mode: "single",
+        uploaded: [],
+        errors: [{ label: targetItem?.filename ?? "Documento", error: msg }],
+      });
+    } finally {
+      setCloudUploadModal(null);
     }
   };
 
@@ -154,33 +228,70 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
         ? Array.from(selectedJobIds)
         : downloadableResults.map((r) => r.job_id);
     if (ids.length === 0) return;
+    const label = providerDisplayName(providerId);
+    const selectedItems = results.filter((r) => ids.includes(r.job_id));
     setBulkCloudUploading(true);
     setZipError(null);
     setCleanupNotice(null);
     setCloudUploadStatus(
       asZip
-        ? `Empaquetando y subiendo ZIP a ${providerId}...`
-        : `Subiendo ${ids.length} archivo(s) a ${providerId}...`,
+        ? `Empaquetando y subiendo ZIP a ${label}...`
+        : `Subiendo ${ids.length} archivo(s) a ${label}...`,
     );
     setCloudUploadLink(null);
+    setCloudUploadModal({
+      providerLabel: label,
+      asZip,
+      files: selectedItems.map((r) => ({ filename: r.filename, size: r.final_size })),
+      totalBytes: selectedItems.reduce((acc, r) => acc + r.final_size, 0),
+    });
     try {
       const res = await apiClient.uploadBatchToCloud(providerId, ids, asZip, actor);
       const okCount = res.uploaded.length;
+      if (okCount > 0) {
+        const failedIds = new Set(res.errors.map((e) => e.job_id));
+        const succeededIds = ids.filter((id) => !failedIds.has(id));
+        markAsCloudSaved(succeededIds);
+      }
       const dedupCount = res.uploaded.filter((u) => u.deduplicated).length;
       const errCount = res.errors.length;
       const firstLink = res.uploaded.find((u) => u.web_url)?.web_url ?? null;
       setCloudUploadLink(firstLink);
       setCloudUploadStatus(
-        `Nube (${providerId}): ${okCount} guardado(s)` +
+        `${label}: ${okCount} guardado(s)` +
           (dedupCount > 0 ? ` (${dedupCount} ya existentes)` : "") +
           (errCount > 0 ? ` · ${errCount} error(es)` : ""),
       );
+      setCloudOutcome({
+        providerLabel: label,
+        mode: asZip ? "zip" : "files",
+        uploaded: res.uploaded,
+        errors: res.errors.map((e) => ({
+          label: results.find((r) => r.job_id === e.job_id)?.filename ?? e.job_id,
+          error: e.error,
+        })),
+      });
       await loadCloudState();
     } catch (err) {
-      setZipError(err instanceof Error ? err.message : "Error subiendo lote a la nube.");
+      const msg = err instanceof Error ? err.message : "Error subiendo lote a la nube.";
+      setZipError(msg);
       setCloudUploadStatus(null);
+      setCloudOutcome({
+        providerLabel: label,
+        mode: asZip ? "zip" : "files",
+        uploaded: [],
+        errors: [
+          {
+            label: asZip
+              ? `Paquete ZIP (${ids.length} archivo${ids.length === 1 ? "" : "s"})`
+              : `${ids.length} documento(s) seleccionado(s)`,
+            error: msg,
+          },
+        ],
+      });
     } finally {
       setBulkCloudUploading(false);
+      setCloudUploadModal(null);
     }
   };
 
@@ -192,8 +303,10 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
   // Solo elegibles para limpieza si ya fueron descargados localmente O guardados en la nube
   const isEligibleForCleanup = useCallback(
     (jobId: string) =>
-      downloadedJobIds.has(jobId) || (cloudUploadsByJob[jobId]?.length ?? 0) > 0,
-    [downloadedJobIds, cloudUploadsByJob],
+      downloadedJobIds.has(jobId) ||
+      cloudSavedJobIds.has(jobId) ||
+      (cloudUploadsByJob[jobId]?.length ?? 0) > 0,
+    [downloadedJobIds, cloudSavedJobIds, cloudUploadsByJob],
   );
 
   const cleanableJobIds = useMemo(
@@ -270,7 +383,13 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
       setDownloadedJobIds((prev) => {
         const next = new Set(prev);
         for (const id of res.cleared_job_ids) next.delete(id);
-        saveDownloadedJobIds(next);
+        saveStoredJobIds(DOWNLOADED_STORAGE_KEY, next);
+        return next;
+      });
+      setCloudSavedJobIds((prev) => {
+        const next = new Set(prev);
+        for (const id of res.cleared_job_ids) next.delete(id);
+        saveStoredJobIds(CLOUD_SAVED_STORAGE_KEY, next);
         return next;
       });
       if (selectedDetail && res.cleared_job_ids.includes(selectedDetail.job_id)) {
@@ -404,6 +523,34 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
           </div>
         </div>
 
+        {cleanableJobIds.length > 0 && (
+          <div className="cleanup-ready-banner" role="region" aria-label="Limpieza de registros entregados">
+            <div className="cleanup-ready-text">
+              <span className="cleanup-ready-dot" aria-hidden="true" />
+              <span>
+                Tienes <strong>{cleanableJobIds.length}</strong> documento
+                {cleanableJobIds.length === 1 ? "" : "s"} ya descargado
+                {cleanableJobIds.length === 1 ? "" : "s"} o guardado
+                {cleanableJobIds.length === 1 ? "" : "s"} en la nube. Puedes limpiar el registro sin
+                afectar tu historial de auditoría.
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn-clean-record"
+              disabled={clearingIds.size > 0}
+              onClick={() => void handleClearResults(cleanableJobIds)}
+            >
+              <TrashIcon />
+              <span>
+                {clearingIds.size > 0
+                  ? "Limpiando..."
+                  : `Limpiar registro (${cleanableJobIds.length})`}
+              </span>
+            </button>
+          </div>
+        )}
+
         {cleanupNotice && (
           <div style={{ padding: "12px 20px 0" }}>
             <div className="alert alert-info" role="status">
@@ -476,7 +623,7 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
                 results.map((item) => {
                   const cloudUploads = cloudUploadsByJob[item.job_id] ?? [];
                   const isDownloaded = downloadedJobIds.has(item.job_id);
-                  const isSavedInCloud = cloudUploads.length > 0;
+                  const isSavedInCloud = cloudUploads.length > 0 || cloudSavedJobIds.has(item.job_id);
                   const canClean = isDownloaded || isSavedInCloud;
                   const isClearing = clearingIds.has(item.job_id);
                   const created = splitCreationDate(item.completed_at);
@@ -510,6 +657,11 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
                             <div className="file-submeta-row">
                               {isDownloaded && (
                                 <span className="delivery-chip">✓ Descargado</span>
+                              )}
+                              {isSavedInCloud && cloudUploads.length === 0 && (
+                                <span className="badge badge-success" style={{ fontSize: 11 }}>
+                                  ✓ En la nube
+                                </span>
                               )}
                               {cloudUploads.map((u) =>
                                 u.web_url ? (
@@ -757,6 +909,73 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
           </>
         )}
       </Modal>
+      {/* Pantalla de carga profesional mientras se suben documentos a la nube */}
+      {cloudUploadModal && (
+        <div
+          className="cloud-upload-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-busy="true"
+          aria-label={`Subiendo documentos a ${cloudUploadModal.providerLabel}`}
+        >
+          <div className="cloud-upload-card">
+            <div className="cloud-upload-spinner-wrap" aria-hidden="true">
+              <div className="cloud-upload-ring" />
+              <div className="cloud-upload-icon-core">
+                <CloudUploadIcon />
+              </div>
+            </div>
+
+            <div>
+              <h3 className="cloud-upload-title">
+                {cloudUploadModal.asZip
+                  ? `Empaquetando y subiendo ZIP a ${cloudUploadModal.providerLabel}`
+                  : `Subiendo a ${cloudUploadModal.providerLabel}...`}
+              </h3>
+              <p className="cloud-upload-subtitle">
+                {cloudUploadModal.files.length} documento
+                {cloudUploadModal.files.length === 1 ? "" : "s"} seleccionado
+                {cloudUploadModal.files.length === 1 ? "" : "s"}
+                {cloudUploadModal.totalBytes > 0
+                  ? ` · ${formatBytes(cloudUploadModal.totalBytes)}`
+                  : ""}
+              </p>
+            </div>
+
+            <div className="cloud-upload-progress-track" aria-hidden="true">
+              <div className="cloud-upload-progress-indeterminate" />
+            </div>
+
+            {cloudUploadModal.files.length > 0 && (
+              <div className="cloud-upload-files-preview">
+                {cloudUploadModal.files.slice(0, 6).map((f, idx) => (
+                  <div key={`${f.filename}-${idx}`} className="cloud-upload-file-row">
+                    <span className="cloud-upload-file-name" title={f.filename}>
+                      {f.filename}
+                    </span>
+                    {f.size > 0 && (
+                      <span className="mono" style={{ color: "#64748b", flexShrink: 0 }}>
+                        {formatBytes(f.size)}
+                      </span>
+                    )}
+                  </div>
+                ))}
+                {cloudUploadModal.files.length > 6 && (
+                  <div style={{ fontSize: 11.5, color: "#64748b", textAlign: "center" }}>
+                    +{cloudUploadModal.files.length - 6} archivo(s) más...
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="cloud-upload-hint">
+              <span>Transferencia cifrada · Verificando integridad SHA-256 · No cierres esta ventana</span>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Modal detallado de resultado (éxito, parcial o fallo) */}
+      <CloudUploadResultModal outcome={cloudOutcome} onClose={() => setCloudOutcome(null)} />
     </>
   );
 }
