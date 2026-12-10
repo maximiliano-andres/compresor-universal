@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from app.audit.engine import AuditEngine
+from app.auth.mfa_store import MFAUserStore, User2FAStatus
 from app.auth.smtp_mailer import SMTPDeliveryError, SMTPMailer
 from app.core import json_fast
 from app.core.config import Settings
@@ -109,9 +110,76 @@ class AuthService:
         self._audit = audit
         self._mailer = mailer or SMTPMailer(settings)
         self._secret = self._load_or_create_secret(settings)
+        self._mfa_store = MFAUserStore(settings.resolved_db_dir)
         self._lock = threading.Lock()
         self._challenges: dict[str, _PendingChallenge] = {}
         self._revoked_tokens: set[str] = set()
+
+    def is_2fa_required_for_user(self, email: str) -> bool:
+        """Indica si el usuario requiere 2FA en el login (respetando su configuración + SMTP)."""
+        if not self.smtp_configured:
+            return False
+        return self._mfa_store.is_enabled(email, default_enabled=self._settings.auth_require_2fa)
+
+    def get_user_2fa_status(self, email: str) -> User2FAStatus:
+        clean_email = self.validate_email(email)
+        return self._mfa_store.get_status(
+            clean_email,
+            default_enabled=self._settings.auth_require_2fa,
+            smtp_configured=self.smtp_configured,
+        )
+
+    def enable_user_2fa(
+        self, email: str, *, regenerate: bool = False
+    ) -> tuple[User2FAStatus, list[str]]:
+        """Activa 2FA (o regenera códigos), guarda hashes y envía correo con códigos de respaldo."""
+        clean_email = self.validate_email(email)
+        if not self.smtp_configured:
+            raise AuthError(
+                "Para activar el doble factor (2FA) primero configura SMTP en .env "
+                "(COMPRESOR_SMTP_USERNAME y COMPRESOR_SMTP_PASSWORD).",
+                code="smtp_not_configured",
+                status_code=400,
+            )
+        plain_codes, _rec = self._mfa_store.enable_and_set_backup_codes(clean_email)
+        try:
+            self._mailer.send_2fa_enabled_with_backup_codes(
+                to_email=clean_email,
+                backup_codes=plain_codes,
+                regenerated=regenerate,
+            )
+        except SMTPDeliveryError as exc:
+            raise AuthError(str(exc), code="smtp_failed", status_code=502) from exc
+
+        action_name = "auth_2fa_backup_codes_regenerated" if regenerate else "auth_2fa_enabled"
+        if self._audit is not None:
+            self._audit.log(
+                action=AuditAction.REGISTER,
+                outcome=action_name,
+                actor=clean_email,
+                technique="mfa_smtp_backup_codes",
+                metadata={"backup_codes_count": len(plain_codes)},
+            )
+        logger.info(
+            action_name,
+            module_folder="app/auth",
+            actor=clean_email,
+            backup_codes_count=len(plain_codes),
+        )
+        return self.get_user_2fa_status(clean_email), plain_codes
+
+    def disable_user_2fa(self, email: str) -> User2FAStatus:
+        clean_email = self.validate_email(email)
+        self._mfa_store.disable(clean_email)
+        if self._audit is not None:
+            self._audit.log(
+                action=AuditAction.SKIP,
+                outcome="auth_2fa_disabled",
+                actor=clean_email,
+                technique="mfa_disabled",
+            )
+        logger.info("auth_2fa_disabled", module_folder="app/auth", actor=clean_email)
+        return self.get_user_2fa_status(clean_email)
 
     @staticmethod
     def _load_or_create_secret(settings: Settings) -> bytes:
@@ -301,7 +369,11 @@ class AuthService:
                 )
             expected_hash = challenge.code_hash
             actual_hash = self._hash_code(challenge.salt, clean_code)
-            if not hmac.compare_digest(actual_hash, expected_hash):
+            matched_otp = hmac.compare_digest(actual_hash, expected_hash)
+            matched_backup = False
+            if not matched_otp:
+                matched_backup = self._mfa_store.consume_backup_code(challenge.email, code)
+            if not matched_otp and not matched_backup:
                 left = self._settings.auth_otp_max_attempts - challenge.attempts
                 logger.warning(
                     "auth_2fa_invalid_code",
@@ -318,6 +390,13 @@ class AuthService:
             email = challenge.email
             provider_id = challenge.provider_id
 
+        if matched_backup and self._audit is not None:
+            self._audit.log(
+                action=AuditAction.REGISTER,
+                outcome="auth_2fa_backup_code_used",
+                actor=email,
+                technique="mfa_backup_code",
+            )
         return self.issue_session(email=email, provider_id=provider_id, verified_2fa=True)
 
     def issue_session(

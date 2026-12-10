@@ -383,3 +383,79 @@ def test_cloud_secret_store_aes256gcm_encryption_migration_and_secure_cookie(
         set_cookie = verify.headers.get("set-cookie", "")
         assert "HttpOnly" in set_cookie
         assert "Secure" in set_cookie
+
+
+def test_2fa_enable_sends_enterprise_backup_codes_and_single_use_verify(tmp_path: Path) -> None:
+    """Activar 2FA envía correo empresarial con 8 códigos de respaldo de un solo uso hasheados."""
+    settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        data_dir=tmp_path / "data",
+        auth_enabled=False,
+        auth_require_2fa=False,
+        smtp_host="smtp.gmail.com",
+        smtp_username="seguridad@empresa.cl",
+        smtp_password="smtp-test-password",  # noqa: S106
+    )
+    app = create_app(settings)
+    inbox: list[EmailMessage] = []
+    mailer = SMTPMailer(
+        settings,
+        smtp_factory=lambda _h, _p, timeout=15.0: _FakeSMTPServer(inbox),
+    )
+    app.state.service.auth = AuthService(settings, audit=app.state.service.audit, mailer=mailer)
+
+    with TestClient(app) as client:
+        # 1. Estado inicial desactivado
+        st0 = client.get("/api/auth/2fa/status?email=directora@empresa.cl")
+        assert st0.status_code == 200
+        assert st0.json()["enabled"] is False
+
+        # 2. Activar 2FA -> envía correo automático con 8 códigos de respaldo
+        en = client.post("/api/auth/2fa/enable?email=directora@empresa.cl")
+        assert en.status_code == 200
+        en_data = en.json()
+        assert en_data["email_sent"] is True
+        assert en_data["status"]["enabled"] is True
+        assert en_data["status"]["backup_codes_remaining"] == 8
+        codes: list[str] = en_data["backup_codes"]
+        assert len(codes) == 8
+        assert len(inbox) == 1
+        assert inbox[0]["To"] == "directora@empresa.cl"
+        html_part = inbox[0].get_body(preferencelist=("html",))
+        assert html_part is not None
+        html_body = html_part.get_content()
+        assert "Compresor Documental Universal Pro" in html_body
+        assert codes[0] in html_body
+
+        # Verificar que ningún código en texto plano quedó guardado en disco (.mfa_users.json)
+        mfa_disk = (settings.resolved_db_dir / ".mfa_users.json").read_text(encoding="utf-8")
+        assert codes[0] not in mfa_disk
+
+        # 3. Usar uno de los códigos de respaldo en un desafío 2FA -> autentica y lo consume
+        login = client.post(
+            "/api/auth/login-email",
+            json={"email": "directora@empresa.cl", "prefer_otp": True},
+        )
+        cid = login.json()["challenge"]["challenge_id"]
+        ver = client.post("/api/auth/2fa/verify", json={"challenge_id": cid, "code": codes[0]})
+        assert ver.status_code == 200
+        assert ver.json()["authenticated"] is True
+
+        st1 = client.get("/api/auth/2fa/status?email=directora@empresa.cl")
+        assert st1.json()["backup_codes_remaining"] == 7
+
+        # Reutilizar el mismo código de respaldo falla con 401
+        login2 = client.post(
+            "/api/auth/login-email",
+            json={"email": "directora@empresa.cl", "prefer_otp": True},
+        )
+        cid2 = login2.json()["challenge"]["challenge_id"]
+        ver_reuse = client.post(
+            "/api/auth/2fa/verify", json={"challenge_id": cid2, "code": codes[0]}
+        )
+        assert ver_reuse.status_code == 401
+
+        # 4. Desactivar 2FA
+        dis = client.post("/api/auth/2fa/disable?email=directora@empresa.cl")
+        assert dis.status_code == 200
+        assert dis.json()["status"]["enabled"] is False

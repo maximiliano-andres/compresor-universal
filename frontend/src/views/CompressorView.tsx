@@ -360,22 +360,38 @@ export function CompressorView({
         <div className={`step-card ${currentStep === 1 ? "active" : ""}`}>
           <span className="step-num">1</span>
           <div>
-            <strong style={{ fontSize: 13 }}>Selección y Detección</strong>
-            <div className="panel-subtitle">Magic Bytes y validación</div>
+            <strong style={{ fontSize: 13 }}>
+              {uiMode === "simple" ? "Sube tus archivos" : "Selección y Detección"}
+            </strong>
+            <div className="panel-subtitle">
+              {uiMode === "simple" ? "Arrastra o elige desde tu equipo" : "Magic Bytes y validación"}
+            </div>
           </div>
         </div>
         <div className={`step-card ${currentStep === 2 ? "active" : ""}`}>
           <span className="step-num">2</span>
           <div>
-            <strong style={{ fontSize: 13 }}>Análisis y Estimación</strong>
-            <div className="panel-subtitle">Simulación sin tocar originales</div>
+            <strong style={{ fontSize: 13 }}>
+              {uiMode === "simple" ? "Elige la calidad" : "Análisis y Estimación"}
+            </strong>
+            <div className="panel-subtitle">
+              {uiMode === "simple"
+                ? "Sin perder nitidez ni tocar originales"
+                : "Simulación sin tocar originales"}
+            </div>
           </div>
         </div>
         <div className={`step-card ${currentStep === 3 ? "active" : ""}`}>
           <span className="step-num">3</span>
           <div>
-            <strong style={{ fontSize: 13 }}>Procesamiento y Validación</strong>
-            <div className="panel-subtitle">Cola asíncrona e integridad</div>
+            <strong style={{ fontSize: 13 }}>
+              {uiMode === "simple" ? "Comprime y descarga" : "Procesamiento y Validación"}
+            </strong>
+            <div className="panel-subtitle">
+              {uiMode === "simple"
+                ? "Listos para compartir o subir a tu nube"
+                : "Cola asíncrona e integridad"}
+            </div>
           </div>
         </div>
       </div>

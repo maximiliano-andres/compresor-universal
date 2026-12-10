@@ -13,6 +13,7 @@ import type {
   DashboardSummary,
   DiagnosticLogsResponse,
   EmailLoginResponse,
+  Enable2FAResponse,
   FormatsResponse,
   ProcessingResultItem,
   RegisteredDocument,
@@ -20,6 +21,7 @@ import type {
   StorageStats,
   TwoFactorChallengeInfo,
   UploadResponse,
+  User2FAStatus,
 } from "../types/api";
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -80,6 +82,30 @@ export const apiClient = {
       `/api/auth/smtp/test${query}`,
       { method: "POST" },
     );
+  },
+
+  get2FAStatus: (email?: string) => {
+    const query = email?.trim() ? `?email=${encodeURIComponent(email.trim())}` : "";
+    return requestJson<User2FAStatus>(`/api/auth/2fa/status${query}`);
+  },
+
+  enable2FA: (email?: string) => {
+    const query = email?.trim() ? `?email=${encodeURIComponent(email.trim())}` : "";
+    return requestJson<Enable2FAResponse>(`/api/auth/2fa/enable${query}`, { method: "POST" });
+  },
+
+  regenerate2FABackupCodes: (email?: string) => {
+    const query = email?.trim() ? `?email=${encodeURIComponent(email.trim())}` : "";
+    return requestJson<Enable2FAResponse>(`/api/auth/2fa/backup-codes/regenerate${query}`, {
+      method: "POST",
+    });
+  },
+
+  disable2FA: (email?: string) => {
+    const query = email?.trim() ? `?email=${encodeURIComponent(email.trim())}` : "";
+    return requestJson<{ status: User2FAStatus }>(`/api/auth/2fa/disable${query}`, {
+      method: "POST",
+    });
   },
 
   getDashboard: () => requestJson<DashboardSummary>("/api/dashboard"),

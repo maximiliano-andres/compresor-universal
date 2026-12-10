@@ -95,3 +95,43 @@ export function IconBook(props: IconProps) {
     </svg>
   );
 }
+
+export function IconShieldCheck(props: IconProps) {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+      <path d="M9 12l2 2 4-4" />
+    </svg>
+  );
+}
+
+export function IconLockKey(props: IconProps) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
+      <rect x="4" y="11" width="16" height="10" rx="2" />
+      <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+      <circle cx="12" cy="16" r="1" />
+    </svg>
+  );
+}
+
+export function IconHashCheck(props: IconProps) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
+      <path d="M4 9h16" />
+      <path d="M4 15h10" />
+      <path d="M10 3L8 21" />
+      <path d="M16 3l-1 9" />
+      <path d="M16 18l2 2 4-4" />
+    </svg>
+  );
+}
+
+export function IconCloudLock(props: IconProps) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
+      <path d="M17.5 19H9a5 5 0 1 1 .9-9.9A6 6 0 0 1 21 12a4 4 0 0 1-3.5 7z" />
+      <path d="M12 13v2" />
+    </svg>
+  );
+}

@@ -308,3 +308,19 @@ export interface EmailLoginResponse {
   auth_url?: string;
   challenge?: TwoFactorChallengeInfo;
 }
+
+export interface User2FAStatus {
+  email: string;
+  enabled: boolean;
+  smtp_configured: boolean;
+  backup_codes_remaining: number;
+  backup_codes_total: number;
+  enabled_at: string | null;
+  updated_at: string | null;
+}
+
+export interface Enable2FAResponse {
+  status: User2FAStatus;
+  backup_codes: string[];
+  email_sent: boolean;
+}

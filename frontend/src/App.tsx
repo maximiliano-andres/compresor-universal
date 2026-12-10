@@ -2,6 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import { apiClient } from "./api/client";
 import { Sidebar, type NavRoute, type UiMode } from "./components/layout/Sidebar";
 import { Topbar } from "./components/layout/Topbar";
+import { Badge } from "./components/ui/Badge";
+import { Button } from "./components/ui/Button";
+import { Modal } from "./components/ui/Modal";
 import type {
   AuthMeResponse,
   AuthUserSession,
@@ -10,6 +13,7 @@ import type {
   RegisteredDocument,
   SessionPreferences,
   TwoFactorChallengeInfo,
+  User2FAStatus,
 } from "./types/api";
 import { CompressorView } from "./views/CompressorView";
 import { CloudBrowserSection } from "./components/cloud/CloudBrowserSection";
@@ -44,6 +48,12 @@ export function App() {
   const [preselectedIds, setPreselectedIds] = useState<string[]>([]);
 
   const [authInfo, setAuthInfo] = useState<AuthMeResponse | null>(null);
+  const [mfaStatus, setMfaStatus] = useState<User2FAStatus | null>(null);
+  const [mfaModalOpen, setMfaModalOpen] = useState(false);
+  const [mfaBusy, setMfaBusy] = useState(false);
+  const [mfaModalMsg, setMfaModalMsg] = useState<string | null>(null);
+  const [mfaModalErr, setMfaModalErr] = useState<string | null>(null);
+  const [mfaModalCodes, setMfaModalCodes] = useState<string[] | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [url2FAChallenge, setUrl2FAChallenge] = useState<TwoFactorChallengeInfo | null>(null);
   const [urlAuthError, setUrlAuthError] = useState<string | null>(null);
@@ -60,6 +70,12 @@ export function App() {
       setAuthInfo(me);
       if (me.authenticated && me.user?.email) {
         setPreferences((prev) => ({ ...prev, actor: me.user!.email }));
+        void apiClient
+          .get2FAStatus(me.user.email)
+          .then(setMfaStatus)
+          .catch(() => setMfaStatus(null));
+      } else {
+        setMfaStatus(null);
       }
     } catch {
       setAuthInfo(null);
@@ -105,6 +121,47 @@ export function App() {
       prev ? { ...prev, authenticated: true, user } : prev,
     );
   }, []);
+
+  const handleOpen2FAModal = useCallback(() => {
+    setMfaModalMsg(null);
+    setMfaModalErr(null);
+    setMfaModalCodes(null);
+    setMfaModalOpen(true);
+  }, []);
+
+  const handleToggle2FAFromModal = useCallback(
+    async (action: "enable" | "regenerate" | "disable") => {
+      const targetEmail = authInfo?.user?.email ?? undefined;
+      setMfaBusy(true);
+      setMfaModalErr(null);
+      setMfaModalMsg(null);
+      try {
+        if (action === "disable") {
+          const res = await apiClient.disable2FA(targetEmail);
+          setMfaStatus(res.status);
+          setMfaModalCodes(null);
+          setMfaModalMsg("Verificación en 2 pasos desactivada.");
+        } else {
+          const res =
+            action === "regenerate"
+              ? await apiClient.regenerate2FABackupCodes(targetEmail)
+              : await apiClient.enable2FA(targetEmail);
+          setMfaStatus(res.status);
+          setMfaModalCodes(res.backup_codes);
+          setMfaModalMsg(
+            `¡Listo! Enviamos un correo a ${res.status.email} con tus ${res.backup_codes.length} códigos de respaldo.`,
+          );
+        }
+      } catch (err) {
+        setMfaModalErr(
+          err instanceof Error ? err.message : "No se pudo actualizar la verificación en 2 pasos.",
+        );
+      } finally {
+        setMfaBusy(false);
+      }
+    },
+    [authInfo?.user?.email],
+  );
 
   const handleLogout = useCallback(async () => {
     try {
@@ -238,7 +295,10 @@ export function App() {
         uiMode={uiMode}
         onChangeUiMode={handleChangeUiMode}
         onNavigate={handleNavigate}
+        onOpen2FA={handleOpen2FAModal}
         telemetry={dashboard?.telemetry ?? null}
+        mfaEnabled={Boolean(mfaStatus?.enabled)}
+        authenticated={Boolean(authInfo?.authenticated)}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
@@ -249,6 +309,9 @@ export function App() {
           uiMode={uiMode}
           backendHealthy={backendHealthy}
           allowLossy={preferences.allowLossy}
+          mfaEnabled={Boolean(mfaStatus?.enabled)}
+          mfaBackupRemaining={mfaStatus?.backup_codes_remaining ?? 0}
+          onGoToSecurity={handleOpen2FAModal}
           userEmail={authInfo?.user?.email ?? null}
           onLogout={authInfo?.authenticated ? () => void handleLogout() : undefined}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
@@ -258,11 +321,13 @@ export function App() {
           {activeRoute === "dashboard" && (
             <DashboardView
               summary={dashboard}
+              userEmail={authInfo?.user?.email ?? null}
               loading={loadingDashboard}
               onRefresh={() => void refreshDashboard()}
               onQuickUpload={handleQuickUploadFromDashboard}
               onGoToCompressor={() => handleNavigate("compressor")}
               onGoToDocs={() => handleNavigate("docs")}
+              on2FAStatusChanged={setMfaStatus}
             />
           )}
 
@@ -284,6 +349,7 @@ export function App() {
           {activeRoute === "cloud" && (
             <CloudBrowserSection
               actor={authInfo?.user?.email ?? preferences.actor}
+              uiMode={uiMode}
               onDocumentImported={(doc) => {
                 void Promise.all([refreshDocuments(), refreshDashboard()]);
                 setPreselectedIds([doc.document_id]);
@@ -316,6 +382,90 @@ export function App() {
           )}
         </main>
       </div>
+
+      {/* Modal limpio de Verificación en 2 pasos (sin sacar al usuario del Modo Simple) */}
+      <Modal
+        open={mfaModalOpen}
+        title="Verificación en 2 pasos"
+        onClose={() => setMfaModalOpen(false)}
+        footer={
+          <div className="toolbar" style={{ justifyContent: "flex-end", width: "100%" }}>
+            {mfaStatus?.enabled ? (
+              <>
+                <Button
+                  variant="secondary"
+                  disabled={mfaBusy || !mfaStatus.smtp_configured}
+                  onClick={() => void handleToggle2FAFromModal("regenerate")}
+                >
+                  {mfaBusy ? "Generando..." : "Nuevos códigos de respaldo"}
+                </Button>
+                <Button
+                  variant="ghost"
+                  disabled={mfaBusy}
+                  onClick={() => void handleToggle2FAFromModal("disable")}
+                >
+                  Desactivar
+                </Button>
+              </>
+            ) : (
+              <Button
+                variant="primary"
+                disabled={mfaBusy || !mfaStatus?.smtp_configured}
+                onClick={() => void handleToggle2FAFromModal("enable")}
+              >
+                {mfaBusy ? "Activando..." : "Activar y enviar códigos a mi correo"}
+              </Button>
+            )}
+            <Button variant="secondary" onClick={() => setMfaModalOpen(false)}>
+              Cerrar
+            </Button>
+          </div>
+        }
+      >
+        <div style={{ display: "grid", gap: 12 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <Badge tone={mfaStatus?.enabled ? "success" : "warning"}>
+              {mfaStatus?.enabled ? "Activa y protegida" : "Desactivada"}
+            </Badge>
+            {mfaStatus?.enabled && (
+              <span style={{ fontSize: 12.5, color: "var(--color-text-muted)" }}>
+                {mfaStatus.backup_codes_remaining} de {mfaStatus.backup_codes_total} códigos de
+                respaldo disponibles
+              </span>
+            )}
+          </div>
+          <p className="panel-subtitle" style={{ margin: 0 }}>
+            {mfaStatus?.enabled
+              ? "Cada vez que inicies sesión te pediremos un código enviado a tu correo, y siempre tendrás códigos de respaldo por si los necesitas."
+              : mfaStatus?.smtp_configured
+                ? "Al activarla, te enviaremos automáticamente un correo con 8 códigos de respaldo de un solo uso para proteger tu cuenta."
+                : "El envío automático de correos aún no ha sido activado por el administrador de este equipo."}
+          </p>
+          {mfaModalErr && <div className="alert alert-error">{mfaModalErr}</div>}
+          {mfaModalMsg && <div className="alert alert-info">{mfaModalMsg}</div>}
+          {mfaModalCodes && (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              {mfaModalCodes.map((code) => (
+                <div
+                  key={code}
+                  className="mono"
+                  style={{
+                    padding: "8px 10px",
+                    textAlign: "center",
+                    borderRadius: 8,
+                    border: "1px solid var(--color-border)",
+                    background: "var(--color-surface-subtle)",
+                    fontWeight: 700,
+                    fontSize: 14,
+                  }}
+                >
+                  {code}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </Modal>
     </div>
   );
 }

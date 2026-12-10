@@ -202,12 +202,11 @@ export function LoginView({
 
           <div style={{ display: "grid", gap: 12 }}>
             <h1 className="login-hero-title">
-              Compresión documental <span>verificada</span> con tu propia nube privada.
+              Reduce el peso de tus documentos <span>sin perder calidad</span> y con tu propia nube.
             </h1>
             <p className="login-hero-sub">
-              Optimiza PDFs, Excel, Word, imágenes y archivos técnicos localmente con motores nativos
-              Rust/C++, y respalda los resultados aprobados directamente en tu Google Drive o
-              OneDrive.
+              Optimiza PDFs, Excel, Word, presentaciones y fotos directamente en tu equipo, y guarda
+              tus archivos listos en tu Google Drive o Microsoft OneDrive en un clic.
             </p>
           </div>
 
@@ -217,10 +216,10 @@ export function LoginView({
                 <BrandShieldIcon />
               </div>
               <div>
-                <strong>Integridad SHA-256 y originales intactos</strong>
+                <strong>Tus archivos originales nunca se borran</strong>
                 <p>
-                  Cada archivo pasa validación binaria y semántica antes de publicarse. Tus
-                  originales nunca se modifican ni se eliminan automáticamente.
+                  Cada documento se revisa automáticamente para asegurar que abra sin errores. Tus
+                  archivos originales siempre permanecen intactos.
                 </p>
               </div>
             </div>
@@ -228,10 +227,10 @@ export function LoginView({
             <div className="login-pillar">
               <div className="login-pillar-icon">☁️</div>
               <div>
-                <strong>Almacenamiento privado aislado por cuenta</strong>
+                <strong>Tu nube privada, solo para ti</strong>
                 <p>
-                  Cada usuario conecta su propio Google Drive o OneDrive con permiso mínimo (
-                  <code>drive.file</code> / <code>AppFolder</code>). Nadie más ve tus documentos.
+                  Conecta tu propio Google Drive o OneDrive con permisos seguros. Nadie más tiene
+                  acceso a tus documentos ni a tus carpetas.
                 </p>
               </div>
             </div>
@@ -239,20 +238,20 @@ export function LoginView({
             <div className="login-pillar">
               <div className="login-pillar-icon">🔐</div>
               <div>
-                <strong>Sesión segura de 30 días + Verificación 2FA</strong>
+                <strong>Sesión segura por 30 días y verificación en 2 pasos</strong>
                 <p>
-                  Sesión protegida con cookie <code>HttpOnly</code> firmada HMAC-SHA256, renovación
-                  automática de tokens y código de 6 dígitos por correo SMTP.
+                  Mantén tu sesión abierta por 30 días de forma protegida, con códigos de seguridad
+                  por correo y códigos de respaldo de emergencia.
                 </p>
               </div>
             </div>
           </div>
 
           <div className="login-tech-strip">
-            <span className="login-tech-chip">OAuth 2.0 Oficial</span>
+            <span className="login-tech-chip">Acceso oficial Google y Microsoft</span>
             <span className="login-tech-chip">Sesión 30 días</span>
-            <span className="login-tech-chip">2FA SMTP</span>
-            <span className="login-tech-chip">Auditoría Inmutable</span>
+            <span className="login-tech-chip">Verificación en 2 pasos</span>
+            <span className="login-tech-chip">100% Privado</span>
           </div>
         </section>
 
@@ -262,10 +261,7 @@ export function LoginView({
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
               <Badge tone="info">Acceso Seguro</Badge>
               {authInfo.require_2fa && authInfo.smtp_configured && (
-                <Badge tone="success">2FA por Correo Activo</Badge>
-              )}
-              {authInfo.require_2fa && !authInfo.smtp_configured && (
-                <Badge tone="warning">2FA SMTP pendiente en .env</Badge>
+                <Badge tone="success">Verificación en 2 pasos activa</Badge>
               )}
             </div>
             <h2 style={{ margin: 0, fontSize: 22, fontWeight: 700, letterSpacing: "-0.02em" }}>
@@ -297,18 +293,17 @@ export function LoginView({
                   htmlFor="otp-input"
                   style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 8 }}
                 >
-                  Código de verificación para {challenge.masked_email}
+                  Código de 6 dígitos o código de respaldo (XXXX-XXXX) para {challenge.masked_email}
                 </label>
                 <input
                   id="otp-input"
                   type="text"
-                  inputMode="numeric"
                   autoComplete="one-time-code"
-                  maxLength={6}
+                  maxLength={12}
                   className="login-otp-input"
-                  placeholder="000000"
+                  placeholder="000000 o ABCD-1234"
                   value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  onChange={(e) => setOtpCode(e.target.value.toUpperCase().slice(0, 12))}
                   required
                 />
               </div>
@@ -368,7 +363,7 @@ export function LoginView({
                   <span>
                     {gdriveInfo?.configured
                       ? "Continuar con Google (Google Drive)"
-                      : "Google Drive (pendiente configurar en .env)"}
+                      : "Google Drive (próximamente disponible)"}
                   </span>
                 </button>
 
@@ -382,7 +377,7 @@ export function LoginView({
                   <span>
                     {onedriveInfo?.configured
                       ? "Continuar con Microsoft / Outlook (OneDrive)"
-                      : "Microsoft OneDrive (pendiente configurar en .env)"}
+                      : "Microsoft OneDrive (próximamente disponible)"}
                   </span>
                 </button>
               </div>

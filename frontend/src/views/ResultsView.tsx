@@ -8,7 +8,6 @@ import type {
 import {
   formatBytes,
   formatDateTime,
-  friendlyTechniqueLabel,
   friendlyWarningMessage,
   shortHash,
   statusLabel,
@@ -202,10 +201,15 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
       <div className="panel">
         <div className="panel-header">
           <div>
-            <h2 className="panel-title">Resultados Procesados ({results.length})</h2>
+            <h2 className="panel-title">
+              {uiMode === "simple"
+                ? `Archivos listos para descargar (${results.length})`
+                : `Resultados Procesados (${results.length})`}
+            </h2>
             <p className="panel-subtitle">
-              Solo los archivos que superaron la validación binaria, estructural y semántica están
-              habilitados para descarga individual o en paquete ZIP con manifiesto SHA-256.
+              {uiMode === "simple"
+                ? "Todos estos archivos fueron revisados automáticamente para asegurar que abran sin errores."
+                : "Solo los archivos que superaron la validación binaria, estructural y semántica están habilitados para descarga individual o en paquete ZIP con manifiesto SHA-256."}
             </p>
           </div>
           <div className="toolbar">
@@ -301,7 +305,7 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
                 <th className="text-right">Final</th>
                 <th className="text-right">Ahorro real</th>
                 <th>Integridad</th>
-                <th>Método</th>
+                {uiMode === "technical" && <th>Método</th>}
                 <th>Acciones</th>
               </tr>
             </thead>
@@ -355,15 +359,11 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
                         {item.validation_passed ? "Validado" : "Fallido"}
                       </Badge>
                     </td>
-                    <td
-                      className={uiMode === "technical" ? "mono" : undefined}
-                      style={{ fontSize: 12 }}
-                      title={item.technique}
-                    >
-                      {uiMode === "simple"
-                        ? friendlyTechniqueLabel(item.technique)
-                        : item.technique}
-                    </td>
+                    {uiMode === "technical" && (
+                      <td className="mono" style={{ fontSize: 12 }} title={item.technique}>
+                        {item.technique}
+                      </td>
+                    )}
                     <td>
                       <div className="toolbar" style={{ gap: 6 }}>
                         {(cloudUploadsByJob[item.job_id] ?? []).map((u) =>

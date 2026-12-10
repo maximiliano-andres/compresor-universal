@@ -663,6 +663,86 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except AuthError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
+    @api.get("/api/auth/2fa/status")
+    def auth_2fa_status(
+        request: Request,
+        email: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        target = getattr(request.state, "auth_email", None) or email
+        if not target or "@" not in target:
+            return {
+                "email": target or "",
+                "enabled": False,
+                "smtp_configured": service.auth.smtp_configured,
+                "backup_codes_remaining": 0,
+                "backup_codes_total": 8,
+                "enabled_at": None,
+                "updated_at": None,
+            }
+        try:
+            return service.auth.get_user_2fa_status(target).model_dump(mode="json")
+        except AuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    @api.post("/api/auth/2fa/enable")
+    def auth_2fa_enable(
+        request: Request,
+        email: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        target = getattr(request.state, "auth_email", None) or email
+        if not target:
+            raise HTTPException(
+                status_code=400,
+                detail="Inicia sesión con tu correo real para activar el doble factor (2FA).",
+            )
+        try:
+            status, backup_codes = service.auth.enable_user_2fa(target, regenerate=False)
+            return {
+                "status": status.model_dump(mode="json"),
+                "backup_codes": backup_codes,
+                "email_sent": True,
+            }
+        except AuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    @api.post("/api/auth/2fa/backup-codes/regenerate")
+    def auth_2fa_regenerate_codes(
+        request: Request,
+        email: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        target = getattr(request.state, "auth_email", None) or email
+        if not target:
+            raise HTTPException(
+                status_code=400,
+                detail="Inicia sesión con tu correo real para regenerar códigos de respaldo.",
+            )
+        try:
+            status, backup_codes = service.auth.enable_user_2fa(target, regenerate=True)
+            return {
+                "status": status.model_dump(mode="json"),
+                "backup_codes": backup_codes,
+                "email_sent": True,
+            }
+        except AuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    @api.post("/api/auth/2fa/disable")
+    def auth_2fa_disable(
+        request: Request,
+        email: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        target = getattr(request.state, "auth_email", None) or email
+        if not target:
+            raise HTTPException(
+                status_code=400,
+                detail="Inicia sesión con tu correo real para desactivar el doble factor (2FA).",
+            )
+        try:
+            status = service.auth.disable_user_2fa(target)
+            return {"status": status.model_dump(mode="json")}
+        except AuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
     @api.get("/api/cloud/{provider_id}/callback")
     def cloud_oauth_callback(
         request: Request,
@@ -689,7 +769,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status = service.cloud.complete_oauth(provider_id, code=code, state=state, actor=actor)
             real_email = status.account_label
             if real_email and service.auth.auth_enabled:
-                if service.auth.require_2fa and service.auth.smtp_configured:
+                if service.auth.is_2fa_required_for_user(real_email):
                     challenge = service.auth.create_2fa_challenge(
                         email=real_email, provider_id=provider_id
                     )
