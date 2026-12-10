@@ -1,5 +1,5 @@
 import { Badge } from "../ui/Badge";
-import { IconMenu, IconShield } from "../ui/Icons";
+import { IconMenu, IconShield, IconShieldCheck } from "../ui/Icons";
 import type { NavRoute, UiMode } from "./Sidebar";
 
 interface TopbarProps {
@@ -7,6 +7,9 @@ interface TopbarProps {
   uiMode: UiMode;
   backendHealthy: boolean;
   allowLossy: boolean;
+  mfaEnabled?: boolean;
+  mfaBackupRemaining?: number;
+  onGoToSecurity?: () => void;
   userEmail?: string | null;
   onLogout?: () => void;
   onOpenMobileMenu: () => void;
@@ -79,6 +82,9 @@ export function Topbar({
   uiMode,
   backendHealthy,
   allowLossy,
+  mfaEnabled = false,
+  mfaBackupRemaining = 0,
+  onGoToSecurity,
   userEmail,
   onLogout,
   onOpenMobileMenu,
@@ -103,34 +109,65 @@ export function Topbar({
       </div>
 
       <div className="topbar-right">
-        <Badge tone={allowLossy ? "warning" : "success"}>
-          <IconShield />
-          <span>
-            {uiMode === "simple"
-              ? allowLossy
-                ? "Máximo ahorro"
-                : "Calidad 100% original"
-              : allowLossy
-                ? "Lossy autorizado"
-                : "Lossless estricto"}
-          </span>
-        </Badge>
-        <Badge tone={backendHealthy ? "info" : "error"}>
-          <span>
-            {backendHealthy
-              ? uiMode === "simple"
-                ? "Listo en tu equipo"
-                : "Motor local activo"
-              : "Sin conexión"}
-          </span>
-        </Badge>
+        <button
+          type="button"
+          onClick={onGoToSecurity}
+          style={{
+            border: "none",
+            background: "none",
+            padding: 0,
+            cursor: onGoToSecurity ? "pointer" : "default",
+          }}
+          title={
+            mfaEnabled
+              ? `Verificación en 2 pasos activa · ${mfaBackupRemaining} códigos de respaldo disponibles`
+              : "Haz clic para activar la verificación en 2 pasos"
+          }
+        >
+          <Badge tone={mfaEnabled ? "success" : "warning"}>
+            <IconShieldCheck />
+            <span>
+              {uiMode === "simple"
+                ? mfaEnabled
+                  ? "2 pasos activo"
+                  : "Activar 2 pasos"
+                : mfaEnabled
+                  ? "2FA Activo"
+                  : "2FA Inactivo"}
+            </span>
+          </Badge>
+        </button>
+
+        {uiMode === "technical" && (
+          <>
+            <Badge tone={allowLossy ? "warning" : "success"}>
+              <IconShield />
+              <span>{allowLossy ? "Lossy autorizado" : "Lossless estricto"}</span>
+            </Badge>
+            <Badge tone={backendHealthy ? "info" : "error"}>
+              <span>{backendHealthy ? "Motor local activo" : "Sin conexión"}</span>
+            </Badge>
+          </>
+        )}
+
+        {!backendHealthy && uiMode === "simple" && (
+          <Badge tone="error">
+            <span>Sin conexión</span>
+          </Badge>
+        )}
+
         {userEmail && (
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <Badge tone="neutral">{userEmail}</Badge>
+          <div className="topbar-user-pill">
+            <span className="topbar-user-avatar" aria-hidden="true">
+              {userEmail.charAt(0).toUpperCase()}
+            </span>
+            <span className="topbar-user-email" title={userEmail}>
+              {userEmail}
+            </span>
             {onLogout && (
               <button
                 type="button"
-                className="btn btn-ghost btn-sm"
+                className="topbar-logout-btn"
                 onClick={onLogout}
               >
                 Salir

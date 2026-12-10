@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import os
+import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.orm import aliased
 
 from app.audit.engine import AuditEngine
 from app.auth.service import AuthService
@@ -57,6 +61,7 @@ class CompressorService:
             audit=self.audit,
         )
         self.queue.recover_interrupted_jobs()
+        self._storage_stats_cache: tuple[float, dict[str, Any]] | None = None
 
     def register_file(self, file_path: Path, *, actor: str = "local_user") -> dict[str, Any]:
         """Detecta, analiza y calcula estimación rápida (Modo 1) registrando en DB y auditoría."""
@@ -179,11 +184,14 @@ class CompressorService:
         completed_count = 0
         failed_count = 0
 
-        for doc_id in document_ids:
-            doc_path = self._get_document_path(doc_id)
-            started_at = datetime.now(UTC)
-
-            with self.db.session_scope() as session:
+        # Preparar rutas y jobs antes de ejecutar la compresión (paralela si hay >1 archivo)
+        prepared: list[tuple[str, Path, str, datetime]] = []
+        with self.db.session_scope() as session:
+            for doc_id in document_ids:
+                doc = session.get(DocumentORM, doc_id)
+                if doc is None:
+                    raise KeyError(f"Documento no encontrado: {doc_id}")
+                started_at = datetime.now(UTC)
                 job = JobORM(
                     batch_id=batch_id,
                     document_id=doc_id,
@@ -194,14 +202,28 @@ class CompressorService:
                 )
                 session.add(job)
                 session.flush()
-                job_id = job.id
+                prepared.append((doc_id, Path(doc.original_path), job.id, started_at))
 
-            outcome = self.pipeline.process_file(
-                doc_path,
-                job_id=job_id,
+        def _run_one(
+            entry: tuple[str, Path, str, datetime],
+        ) -> tuple[str, Path, str, datetime, Any]:
+            d_id, d_path, j_id, s_at = entry
+            out = self.pipeline.process_file(
+                d_path,
+                job_id=j_id,
                 allow_lossy=allow_lossy,
                 preserve_metadata=preserve_metadata,
             )
+            return d_id, d_path, j_id, s_at, out
+
+        max_workers = max(1, min(self.settings.max_workers, len(prepared)))
+        if max_workers > 1:
+            with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                executed = list(pool.map(_run_one, prepared))
+        else:
+            executed = [_run_one(entry) for entry in prepared]
+
+        for doc_id, doc_path, job_id, started_at, outcome in executed:
 
             finished_at = datetime.now(UTC)
             orig_size = outcome.detected.file_size
@@ -346,37 +368,58 @@ class CompressorService:
         }
 
     def list_documents(self, *, limit: int = 200) -> list[dict[str, Any]]:
-        """Lista los documentos registrados junto con su última estimación y análisis."""
+        """Lista los documentos registrados con su última estimación y análisis en 1 sola query."""
         with self.db.session_scope() as session:
-            docs = (
-                session.execute(
-                    select(DocumentORM).order_by(DocumentORM.registered_at.desc()).limit(limit)
+            est_ranked = (
+                select(
+                    EstimateORM.id.label("est_id"),
+                    EstimateORM.document_id.label("est_doc_id"),
+                    func.row_number()
+                    .over(
+                        partition_by=EstimateORM.document_id,
+                        order_by=(EstimateORM.created_at.desc(), EstimateORM.id.desc()),
+                    )
+                    .label("rn"),
                 )
-                .scalars()
+                .subquery()
+            )
+            ana_ranked = (
+                select(
+                    AnalysisORM.id.label("ana_id"),
+                    AnalysisORM.document_id.label("ana_doc_id"),
+                    func.row_number()
+                    .over(
+                        partition_by=AnalysisORM.document_id,
+                        order_by=(AnalysisORM.analyzed_at.desc(), AnalysisORM.id.desc()),
+                    )
+                    .label("rn"),
+                )
+                .subquery()
+            )
+            latest_est_alias = aliased(EstimateORM)
+            latest_ana_alias = aliased(AnalysisORM)
+
+            rows = (
+                session.execute(
+                    select(DocumentORM, latest_est_alias, latest_ana_alias)
+                    .outerjoin(
+                        est_ranked,
+                        (est_ranked.c.est_doc_id == DocumentORM.id) & (est_ranked.c.rn == 1),
+                    )
+                    .outerjoin(latest_est_alias, latest_est_alias.id == est_ranked.c.est_id)
+                    .outerjoin(
+                        ana_ranked,
+                        (ana_ranked.c.ana_doc_id == DocumentORM.id) & (ana_ranked.c.rn == 1),
+                    )
+                    .outerjoin(latest_ana_alias, latest_ana_alias.id == ana_ranked.c.ana_id)
+                    .order_by(DocumentORM.registered_at.desc())
+                    .limit(limit)
+                )
                 .all()
             )
+
             output: list[dict[str, Any]] = []
-            for doc in docs:
-                latest_est = (
-                    session.execute(
-                        select(EstimateORM)
-                        .where(EstimateORM.document_id == doc.id)
-                        .order_by(EstimateORM.created_at.desc())
-                        .limit(1)
-                    )
-                    .scalars()
-                    .first()
-                )
-                latest_ana = (
-                    session.execute(
-                        select(AnalysisORM)
-                        .where(AnalysisORM.document_id == doc.id)
-                        .order_by(AnalysisORM.analyzed_at.desc())
-                        .limit(1)
-                    )
-                    .scalars()
-                    .first()
-                )
+            for doc, latest_est, latest_ana in rows:
                 output.append(
                     {
                         "document_id": doc.id,
@@ -453,6 +496,64 @@ class CompressorService:
                     }
                 )
             return results
+
+    def clear_results(self, job_ids: list[str], *, actor: str = "local_user") -> dict[str, Any]:
+        """Limpia registros de resultados ya entregados (descargados o subidos a la nube).
+
+        Elimina el registro de ``ProcessingResultORM`` y su archivo procesado asociado para
+        liberar espacio y despejar la lista del frontend, manteniendo intacta la tabla
+        inmutable ``AuditLogORM`` para trazabilidad ISO.
+        """
+        unique_ids = list(dict.fromkeys(jid.strip() for jid in job_ids if jid.strip()))
+        if not unique_ids:
+            return {"cleared_count": 0, "freed_bytes": 0, "cleared_job_ids": []}
+
+        cleared_ids: list[str] = []
+        freed_bytes = 0
+
+        with self.db.session_scope() as session:
+            rows = (
+                session.execute(
+                    select(ProcessingResultORM).where(ProcessingResultORM.job_id.in_(unique_ids))
+                )
+                .scalars()
+                .all()
+            )
+            for res in rows:
+                if res.output_path:
+                    candidate = Path(res.output_path).resolve()
+                    if (
+                        candidate.is_relative_to(self.storage.processed_dir)
+                        and candidate.is_file()
+                    ):
+                        try:
+                            freed_bytes += candidate.stat().st_size
+                            candidate.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                cleared_ids.append(res.job_id)
+                session.delete(res)
+
+        self._storage_stats_cache = None
+
+        if cleared_ids:
+            self.audit.log(
+                action=AuditAction.SKIP,
+                outcome="results_cleared",
+                actor=actor,
+                technique="manual_result_clear",
+                metadata={
+                    "cleared_count": len(cleared_ids),
+                    "freed_bytes": freed_bytes,
+                    "job_ids": cleared_ids[:50],
+                },
+            )
+
+        return {
+            "cleared_count": len(cleared_ids),
+            "freed_bytes": freed_bytes,
+            "cleared_job_ids": cleared_ids,
+        }
 
     def get_download_path(self, job_id: str) -> Path | None:
         """Devuelve la ruta segura de descarga dentro de ``processed_dir`` si existe."""
@@ -605,24 +706,41 @@ class CompressorService:
                 return None
             return candidate, mime
 
-    def get_storage_stats(self) -> dict[str, Any]:
-        """Calcula el espacio ocupado y conteo de archivos en cada carpeta de almacenamiento."""
+    def get_storage_stats(self, *, force_refresh: bool = False) -> dict[str, Any]:
+        """Calcula el espacio ocupado y conteo de archivos usando ``os.scandir`` y caché TTL 5s."""
+        now = time.monotonic()
+        if (
+            not force_refresh
+            and self._storage_stats_cache is not None
+            and (now - self._storage_stats_cache[0]) < 5.0
+        ):
+            return self._storage_stats_cache[1]
+
         def _dir_stats(directory: Path) -> dict[str, int]:
             if not directory.is_dir():
                 return {"files": 0, "bytes": 0}
             files = 0
             total_bytes = 0
-            for entry in directory.rglob("*"):
-                if entry.is_file():
-                    files += 1
-                    total_bytes += entry.stat().st_size
+            stack = [str(directory)]
+            while stack:
+                current = stack.pop()
+                try:
+                    with os.scandir(current) as it:
+                        for entry in it:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                            elif entry.is_file(follow_symlinks=False):
+                                files += 1
+                                total_bytes += entry.stat(follow_symlinks=False).st_size
+                except OSError:
+                    continue
             return {"files": files, "bytes": total_bytes}
 
         originals = _dir_stats(self.storage.originals_dir)
         processed = _dir_stats(self.storage.processed_dir)
         staging = _dir_stats(self.storage.staging_dir)
         logs = _dir_stats(self.storage.logs_dir)
-        return {
+        stats = {
             "originals": originals,
             "processed": processed,
             "staging_temp": staging,
@@ -631,6 +749,8 @@ class CompressorService:
                 originals["bytes"] + processed["bytes"] + staging["bytes"] + logs["bytes"]
             ),
         }
+        self._storage_stats_cache = (now, stats)
+        return stats
 
     def cleanup_storage(self, *, target: str, actor: str = "local_user") -> dict[str, Any]:
         """Limpieza manual explícita y auditada de temporales o archivos procesados."""
@@ -659,11 +779,12 @@ class CompressorService:
             technique=f"manual_cleanup_{target}",
             metadata={"target": target, "removed_files": removed_files, "freed_bytes": freed_bytes},
         )
+        self._storage_stats_cache = None
         return {
             "target": target,
             "removed_files": removed_files,
             "freed_bytes": freed_bytes,
-            "stats": self.get_storage_stats(),
+            "stats": self.get_storage_stats(force_refresh=True),
         }
 
     def _get_document_path(self, document_id: str) -> Path:

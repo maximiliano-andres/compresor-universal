@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { apiClient } from "./api/client";
 import { Sidebar, type NavRoute, type UiMode } from "./components/layout/Sidebar";
 import { Topbar } from "./components/layout/Topbar";
+import { Badge } from "./components/ui/Badge";
+import { Button } from "./components/ui/Button";
+import { Modal } from "./components/ui/Modal";
 import type {
   AuthMeResponse,
   AuthUserSession,
@@ -10,28 +13,61 @@ import type {
   RegisteredDocument,
   SessionPreferences,
   TwoFactorChallengeInfo,
+  User2FAStatus,
 } from "./types/api";
 import { CompressorView } from "./views/CompressorView";
-import { CloudBrowserSection } from "./components/cloud/CloudBrowserSection";
-import { DashboardView } from "./views/DashboardView";
-import { DocsAndLogsView } from "./views/DocsAndLogsView";
-import { HistoryView } from "./views/HistoryView";
 import { LoginView } from "./views/LoginView";
-import { ResultsView } from "./views/ResultsView";
-import { SettingsView } from "./views/SettingsView";
+
+const CloudBrowserSection = lazy(() =>
+  import("./components/cloud/CloudBrowserSection").then((m) => ({
+    default: m.CloudBrowserSection,
+  })),
+);
+const DashboardView = lazy(() =>
+  import("./views/DashboardView").then((m) => ({ default: m.DashboardView })),
+);
+const DocsAndLogsView = lazy(() =>
+  import("./views/DocsAndLogsView").then((m) => ({ default: m.DocsAndLogsView })),
+);
+const HistoryView = lazy(() =>
+  import("./views/HistoryView").then((m) => ({ default: m.HistoryView })),
+);
+const ResultsView = lazy(() =>
+  import("./views/ResultsView").then((m) => ({ default: m.ResultsView })),
+);
+const SettingsView = lazy(() =>
+  import("./views/SettingsView").then((m) => ({ default: m.SettingsView })),
+);
 
 export function App() {
   const [uiMode, setUiMode] = useState<UiMode>(() => {
     try {
+      const qMode = new URLSearchParams(window.location.search).get("mode");
+      if (qMode === "technical" || qMode === "simple") return qMode;
       const saved = window.localStorage.getItem("compresor_ui_mode");
       return saved === "technical" ? "technical" : "simple";
     } catch {
       return "simple";
     }
   });
-  const [activeRoute, setActiveRoute] = useState<NavRoute>(() =>
-    uiMode === "technical" ? "dashboard" : "compressor",
-  );
+  const [activeRoute, setActiveRoute] = useState<NavRoute>(() => {
+    try {
+      const qView = new URLSearchParams(window.location.search).get("view");
+      const valid: NavRoute[] = [
+        "dashboard",
+        "compressor",
+        "cloud",
+        "results",
+        "history",
+        "docs",
+        "settings",
+      ];
+      if (qView && valid.includes(qView as NavRoute)) return qView as NavRoute;
+    } catch {
+      // ignore
+    }
+    return uiMode === "technical" ? "dashboard" : "compressor";
+  });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [backendHealthy, setBackendHealthy] = useState(true);
@@ -44,6 +80,12 @@ export function App() {
   const [preselectedIds, setPreselectedIds] = useState<string[]>([]);
 
   const [authInfo, setAuthInfo] = useState<AuthMeResponse | null>(null);
+  const [mfaStatus, setMfaStatus] = useState<User2FAStatus | null>(null);
+  const [mfaModalOpen, setMfaModalOpen] = useState(false);
+  const [mfaBusy, setMfaBusy] = useState(false);
+  const [mfaModalMsg, setMfaModalMsg] = useState<string | null>(null);
+  const [mfaModalErr, setMfaModalErr] = useState<string | null>(null);
+  const [mfaModalCodes, setMfaModalCodes] = useState<string[] | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [url2FAChallenge, setUrl2FAChallenge] = useState<TwoFactorChallengeInfo | null>(null);
   const [urlAuthError, setUrlAuthError] = useState<string | null>(null);
@@ -60,6 +102,8 @@ export function App() {
       setAuthInfo(me);
       if (me.authenticated && me.user?.email) {
         setPreferences((prev) => ({ ...prev, actor: me.user!.email }));
+      } else {
+        setMfaStatus(null);
       }
     } catch {
       setAuthInfo(null);
@@ -98,13 +142,91 @@ export function App() {
     void refreshAuth();
   }, [refreshAuth]);
 
-  const handleAuthenticated = useCallback((user: AuthUserSession) => {
-    setUrl2FAChallenge(null);
-    setPreferences((prev) => ({ ...prev, actor: user.email }));
-    setAuthInfo((prev) =>
-      prev ? { ...prev, authenticated: true, user } : prev,
-    );
+  const refresh2FAStatus = useCallback(async (email?: string | null) => {
+    if (!email) {
+      setMfaStatus(null);
+      return;
+    }
+    try {
+      const st = await apiClient.get2FAStatus(email);
+      setMfaStatus(st);
+    } catch {
+      // keep previous status on transient error
+    }
   }, []);
+
+  useEffect(() => {
+    if (authInfo?.authenticated && authInfo.user?.email) {
+      void refresh2FAStatus(authInfo.user.email);
+    }
+  }, [authInfo?.authenticated, authInfo?.user?.email, refresh2FAStatus]);
+
+  const handleAuthenticated = useCallback(
+    (user: AuthUserSession) => {
+      setUrl2FAChallenge(null);
+      setPreferences((prev) => ({ ...prev, actor: user.email }));
+      setAuthInfo((prev) =>
+        prev ? { ...prev, authenticated: true, user } : prev,
+      );
+      if (user.verified_2fa) {
+        setMfaStatus((prev) =>
+          prev ?? {
+            email: user.email,
+            enabled: true,
+            smtp_configured: true,
+            backup_codes_remaining: 0,
+            backup_codes_total: 8,
+            enabled_at: null,
+            updated_at: null,
+          },
+        );
+      }
+      void refresh2FAStatus(user.email);
+    },
+    [refresh2FAStatus],
+  );
+
+  const handleOpen2FAModal = useCallback(() => {
+    setMfaModalMsg(null);
+    setMfaModalErr(null);
+    setMfaModalCodes(null);
+    setMfaModalOpen(true);
+    void refresh2FAStatus(authInfo?.user?.email ?? null);
+  }, [authInfo?.user?.email, refresh2FAStatus]);
+
+  const handleToggle2FAFromModal = useCallback(
+    async (action: "enable" | "regenerate" | "disable") => {
+      const targetEmail = authInfo?.user?.email ?? undefined;
+      setMfaBusy(true);
+      setMfaModalErr(null);
+      setMfaModalMsg(null);
+      try {
+        if (action === "disable") {
+          const res = await apiClient.disable2FA(targetEmail);
+          setMfaStatus(res.status);
+          setMfaModalCodes(null);
+          setMfaModalMsg("Verificación en 2 pasos desactivada.");
+        } else {
+          const res =
+            action === "regenerate"
+              ? await apiClient.regenerate2FABackupCodes(targetEmail)
+              : await apiClient.enable2FA(targetEmail);
+          setMfaStatus(res.status);
+          setMfaModalCodes(res.backup_codes);
+          setMfaModalMsg(
+            `¡Listo! Enviamos un correo a ${res.status.email} con tus ${res.backup_codes.length} códigos de respaldo.`,
+          );
+        }
+      } catch (err) {
+        setMfaModalErr(
+          err instanceof Error ? err.message : "No se pudo actualizar la verificación en 2 pasos.",
+        );
+      } finally {
+        setMfaBusy(false);
+      }
+    },
+    [authInfo?.user?.email],
+  );
 
   const handleLogout = useCallback(async () => {
     try {
@@ -163,12 +285,26 @@ export function App() {
     void refreshDashboard();
     void refreshDocuments();
     void refreshResults();
-
-    const timer = window.setInterval(() => {
-      void refreshDashboard();
-    }, 10_000);
-    return () => window.clearInterval(timer);
   }, [canLoadWorkspaceData, refreshDashboard, refreshDocuments, refreshResults]);
+
+  useEffect(() => {
+    if (!canLoadWorkspaceData || activeRoute !== "dashboard") return;
+    const pollIfVisible = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void refreshDashboard();
+    };
+    const timer = window.setInterval(pollIfVisible, 10_000);
+    const onVisibilityChange = () => {
+      if (!document.hidden) {
+        void refreshDashboard();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [canLoadWorkspaceData, activeRoute, refreshDashboard]);
 
   const handleQuickUploadFromDashboard = useCallback(
     async (fileList: FileList) => {
@@ -233,12 +369,18 @@ export function App() {
 
   return (
     <div className="app-shell">
+      <a href="#main-content" className="skip-link">
+        Saltar al contenido principal
+      </a>
       <Sidebar
         activeRoute={activeRoute}
         uiMode={uiMode}
         onChangeUiMode={handleChangeUiMode}
         onNavigate={handleNavigate}
+        onOpen2FA={handleOpen2FAModal}
         telemetry={dashboard?.telemetry ?? null}
+        mfaEnabled={Boolean(mfaStatus?.enabled)}
+        authenticated={Boolean(authInfo?.authenticated)}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
@@ -249,73 +391,171 @@ export function App() {
           uiMode={uiMode}
           backendHealthy={backendHealthy}
           allowLossy={preferences.allowLossy}
+          mfaEnabled={Boolean(mfaStatus?.enabled)}
+          mfaBackupRemaining={mfaStatus?.backup_codes_remaining ?? 0}
+          onGoToSecurity={handleOpen2FAModal}
           userEmail={authInfo?.user?.email ?? null}
           onLogout={authInfo?.authenticated ? () => void handleLogout() : undefined}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
         />
 
-        <main className="main-content">
-          {activeRoute === "dashboard" && (
-            <DashboardView
-              summary={dashboard}
-              loading={loadingDashboard}
-              onRefresh={() => void refreshDashboard()}
-              onQuickUpload={handleQuickUploadFromDashboard}
-              onGoToCompressor={() => handleNavigate("compressor")}
-              onGoToDocs={() => handleNavigate("docs")}
-            />
-          )}
+        <main id="main-content" tabIndex={-1} className="main-content">
+          <Suspense
+            fallback={
+              <div className="surface-card" style={{ padding: 24, textAlign: "center" }}>
+                <span className="muted">Cargando sección...</span>
+              </div>
+            }
+          >
+            {activeRoute === "dashboard" && (
+              <DashboardView
+                summary={dashboard}
+                userEmail={authInfo?.user?.email ?? null}
+                loading={loadingDashboard}
+                onRefresh={() => void refreshDashboard()}
+                onQuickUpload={handleQuickUploadFromDashboard}
+                onGoToCompressor={() => handleNavigate("compressor")}
+                onGoToDocs={() => handleNavigate("docs")}
+                on2FAStatusChanged={setMfaStatus}
+              />
+            )}
 
-          {activeRoute === "compressor" && (
-            <CompressorView
-              documents={documents}
-              preselectedIds={preselectedIds}
-              uiMode={uiMode}
-              preferences={preferences}
-              onUpdatePreferences={setPreferences}
-              onDocumentsChanged={async () => {
-                await Promise.all([refreshDocuments(), refreshDashboard()]);
-              }}
-              onBatchCompleted={handleBatchCompleted}
-              onGoToResults={() => handleNavigate("results")}
-            />
-          )}
+            {activeRoute === "compressor" && (
+              <CompressorView
+                documents={documents}
+                preselectedIds={preselectedIds}
+                uiMode={uiMode}
+                preferences={preferences}
+                onUpdatePreferences={setPreferences}
+                onDocumentsChanged={async () => {
+                  await Promise.all([refreshDocuments(), refreshDashboard()]);
+                }}
+                onBatchCompleted={handleBatchCompleted}
+                onGoToResults={() => handleNavigate("results")}
+              />
+            )}
 
-          {activeRoute === "cloud" && (
-            <CloudBrowserSection
-              actor={authInfo?.user?.email ?? preferences.actor}
-              onDocumentImported={(doc) => {
-                void Promise.all([refreshDocuments(), refreshDashboard()]);
-                setPreselectedIds([doc.document_id]);
-                setActiveRoute("compressor");
-              }}
-            />
-          )}
+            {activeRoute === "cloud" && (
+              <CloudBrowserSection
+                actor={authInfo?.user?.email ?? preferences.actor}
+                uiMode={uiMode}
+                onDocumentImported={(doc) => {
+                  void Promise.all([refreshDocuments(), refreshDashboard()]);
+                  setPreselectedIds([doc.document_id]);
+                  setActiveRoute("compressor");
+                }}
+              />
+            )}
 
-          {activeRoute === "results" && (
-            <ResultsView
-              results={results}
-              uiMode={uiMode}
-              actor={preferences.actor}
-              loading={loadingResults}
-              onRefresh={() => void refreshResults()}
-            />
-          )}
+            {activeRoute === "results" && (
+              <ResultsView
+                results={results}
+                uiMode={uiMode}
+                actor={authInfo?.user?.email ?? preferences.actor}
+                loading={loadingResults}
+                onRefresh={() => void refreshResults()}
+              />
+            )}
 
-          {activeRoute === "history" && <HistoryView />}
+            {activeRoute === "history" && <HistoryView />}
 
-          {activeRoute === "docs" && <DocsAndLogsView />}
+            {activeRoute === "docs" && <DocsAndLogsView />}
 
-          {activeRoute === "settings" && (
-            <SettingsView
-              preferences={preferences}
-              authenticatedEmail={authInfo?.user?.email ?? null}
-              smtpConfigured={authInfo?.smtp_configured ?? false}
-              onUpdatePreferences={setPreferences}
-            />
-          )}
+            {activeRoute === "settings" && (
+              <SettingsView
+                preferences={preferences}
+                authenticatedEmail={authInfo?.user?.email ?? null}
+                smtpConfigured={authInfo?.smtp_configured ?? false}
+                onUpdatePreferences={setPreferences}
+              />
+            )}
+          </Suspense>
         </main>
       </div>
+
+      {/* Modal limpio de Verificación en 2 pasos (sin sacar al usuario del Modo Simple) */}
+      <Modal
+        open={mfaModalOpen}
+        title="Verificación en 2 pasos"
+        onClose={() => setMfaModalOpen(false)}
+        footer={
+          <div className="toolbar" style={{ justifyContent: "flex-end", width: "100%" }}>
+            {mfaStatus?.enabled ? (
+              <>
+                <Button
+                  variant="secondary"
+                  disabled={mfaBusy || !mfaStatus.smtp_configured}
+                  onClick={() => void handleToggle2FAFromModal("regenerate")}
+                >
+                  {mfaBusy ? "Generando..." : "Nuevos códigos de respaldo"}
+                </Button>
+                <Button
+                  variant="ghost"
+                  disabled={mfaBusy}
+                  onClick={() => void handleToggle2FAFromModal("disable")}
+                >
+                  Desactivar
+                </Button>
+              </>
+            ) : (
+              <Button
+                variant="primary"
+                disabled={mfaBusy || !mfaStatus?.smtp_configured}
+                onClick={() => void handleToggle2FAFromModal("enable")}
+              >
+                {mfaBusy ? "Activando..." : "Activar y enviar códigos a mi correo"}
+              </Button>
+            )}
+            <Button variant="secondary" onClick={() => setMfaModalOpen(false)}>
+              Cerrar
+            </Button>
+          </div>
+        }
+      >
+        <div style={{ display: "grid", gap: 12 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <Badge tone={mfaStatus?.enabled ? "success" : "warning"}>
+              {mfaStatus?.enabled ? "Activa y protegida" : "Desactivada"}
+            </Badge>
+            {mfaStatus?.enabled && (
+              <span style={{ fontSize: 12.5, color: "var(--color-text-muted)" }}>
+                {mfaStatus.backup_codes_remaining} de {mfaStatus.backup_codes_total} códigos de
+                respaldo disponibles
+              </span>
+            )}
+          </div>
+          <p className="panel-subtitle" style={{ margin: 0 }}>
+            {mfaStatus?.enabled
+              ? "Cada vez que inicies sesión te pediremos un código enviado a tu correo, y siempre tendrás códigos de respaldo por si los necesitas."
+              : mfaStatus?.smtp_configured
+                ? "Al activarla, te enviaremos automáticamente un correo con 8 códigos de respaldo de un solo uso para proteger tu cuenta."
+                : "El envío automático de correos aún no ha sido activado por el administrador de este equipo."}
+          </p>
+          {mfaModalErr && <div className="alert alert-error">{mfaModalErr}</div>}
+          {mfaModalMsg && <div className="alert alert-info">{mfaModalMsg}</div>}
+          {mfaModalCodes && (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              {mfaModalCodes.map((code) => (
+                <div
+                  key={code}
+                  className="mono"
+                  style={{
+                    padding: "8px 10px",
+                    textAlign: "center",
+                    borderRadius: 8,
+                    border: "1px solid var(--color-border)",
+                    background: "var(--color-surface-subtle)",
+                    fontWeight: 700,
+                    fontSize: 14,
+                  }}
+                >
+                  {code}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </Modal>
     </div>
   );
 }

@@ -1,32 +1,109 @@
-import { useRef, useState, type DragEvent } from "react";
-import type { DashboardSummary } from "../types/api";
+import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
+import { apiClient } from "../api/client";
+import type { DashboardSummary, User2FAStatus } from "../types/api";
 import { formatBytes, formatDateTime, statusLabel } from "../utils/format";
 import { Badge, toneForStatus } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { ComparisonBar } from "../components/ui/ComparisonBar";
 import { IconCompress, IconRefresh, IconShield } from "../components/ui/Icons";
 import { KpiCard } from "../components/ui/KpiCard";
+import { Modal } from "../components/ui/Modal";
 
 interface DashboardViewProps {
   summary: DashboardSummary | null;
+  userEmail?: string | null;
   loading: boolean;
   onRefresh: () => void;
   onQuickUpload: (files: FileList) => Promise<void>;
   onGoToCompressor: () => void;
   onGoToDocs: () => void;
+  on2FAStatusChanged?: (status: User2FAStatus) => void;
 }
 
 export function DashboardView({
   summary,
+  userEmail = null,
   loading,
   onRefresh,
   onQuickUpload,
   onGoToCompressor,
   onGoToDocs,
+  on2FAStatusChanged,
 }: DashboardViewProps) {
   const [dragActive, setDragActive] = useState(false);
   const [quickUploading, setQuickUploading] = useState(false);
+  const [mfaStatus, setMfaStatus] = useState<User2FAStatus | null>(null);
+  const [mfaBusy, setMfaBusy] = useState(false);
+  const [mfaFeedback, setMfaFeedback] = useState<string | null>(null);
+  const [mfaError, setMfaError] = useState<string | null>(null);
+  const [generatedCodes, setGeneratedCodes] = useState<string[] | null>(null);
+  const [copiedCodes, setCopiedCodes] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const load2FAStatus = useCallback(async () => {
+    try {
+      const st = await apiClient.get2FAStatus(userEmail || undefined);
+      setMfaStatus(st);
+    } catch {
+      setMfaStatus(null);
+    }
+  }, [userEmail]);
+
+  useEffect(() => {
+    void load2FAStatus();
+  }, [load2FAStatus]);
+
+  const handleEnable2FA = async (regenerate = false) => {
+    setMfaBusy(true);
+    setMfaError(null);
+    setMfaFeedback(null);
+    try {
+      const res = regenerate
+        ? await apiClient.regenerate2FABackupCodes(userEmail || undefined)
+        : await apiClient.enable2FA(userEmail || undefined);
+      setMfaStatus(res.status);
+      on2FAStatusChanged?.(res.status);
+      setGeneratedCodes(res.backup_codes);
+      setCopiedCodes(false);
+      setMfaFeedback(
+        regenerate
+          ? `Se generaron y enviaron ${res.backup_codes.length} nuevos códigos de respaldo a ${res.status.email}.`
+          : `Doble factor (2FA) activado. Enviamos un correo con tus ${res.backup_codes.length} códigos de respaldo a ${res.status.email}.`,
+      );
+    } catch (err) {
+      setMfaError(err instanceof Error ? err.message : "No se pudo activar el doble factor (2FA).");
+    } finally {
+      setMfaBusy(false);
+    }
+  };
+
+  const handleDisable2FA = async () => {
+    setMfaBusy(true);
+    setMfaError(null);
+    setMfaFeedback(null);
+    try {
+      const res = await apiClient.disable2FA(userEmail || undefined);
+      setMfaStatus(res.status);
+      on2FAStatusChanged?.(res.status);
+      setMfaFeedback("Doble factor de seguridad (2FA) desactivado para tu cuenta.");
+    } catch (err) {
+      setMfaError(
+        err instanceof Error ? err.message : "No se pudo desactivar el doble factor (2FA).",
+      );
+    } finally {
+      setMfaBusy(false);
+    }
+  };
+
+  const handleCopyBackupCodes = async () => {
+    if (!generatedCodes) return;
+    try {
+      await navigator.clipboard.writeText(generatedCodes.join("\n"));
+      setCopiedCodes(true);
+    } catch {
+      setCopiedCodes(false);
+    }
+  };
 
   const totalJobs = summary?.total_processed_jobs ?? 0;
   const okOps = summary?.successful_operations ?? 0;
@@ -88,6 +165,148 @@ export function DashboardView({
           </div>
         </div>
       </section>
+
+      {/* Panel Ejecutivo de Estado de Doble Factor de Seguridad (2FA) */}
+      <section className="panel" aria-label="Estado del doble factor de seguridad 2FA">
+        <div className="panel-header">
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <div
+              style={{
+                width: 42,
+                height: 42,
+                borderRadius: 12,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                background: mfaStatus?.enabled
+                  ? "rgba(22, 163, 74, 0.12)"
+                  : "rgba(217, 119, 6, 0.12)",
+                color: mfaStatus?.enabled ? "var(--color-success)" : "var(--color-warning)",
+              }}
+            >
+              <IconShield />
+            </div>
+            <div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <h2 className="panel-title" style={{ margin: 0 }}>
+                  Doble Factor de Seguridad (2FA)
+                </h2>
+                <Badge tone={mfaStatus?.enabled ? "success" : "warning"}>
+                  {mfaStatus?.enabled ? "Activado y Protegido" : "Desactivado"}
+                </Badge>
+                {mfaStatus && !mfaStatus.smtp_configured && (
+                  <Badge tone="neutral">SMTP pendiente en .env</Badge>
+                )}
+              </div>
+              <p className="panel-subtitle" style={{ marginTop: 2 }}>
+                {mfaStatus?.enabled
+                  ? `Verificación en 2 pasos activa para ${mfaStatus.email || userEmail || "tu cuenta"} · ${mfaStatus.backup_codes_remaining} de ${mfaStatus.backup_codes_total} códigos de respaldo disponibles.`
+                  : "Protege el acceso con código de 6 dígitos por correo y 8 códigos de respaldo de un solo uso enviados automáticamente."}
+              </p>
+            </div>
+          </div>
+
+          <div className="toolbar" style={{ gap: 8 }}>
+            {mfaStatus?.enabled ? (
+              <>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={mfaBusy || !mfaStatus.smtp_configured}
+                  onClick={() => void handleEnable2FA(true)}
+                >
+                  {mfaBusy ? "Generando..." : "Regenerar códigos de respaldo"}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={mfaBusy}
+                  onClick={() => void handleDisable2FA()}
+                >
+                  Desactivar 2FA
+                </Button>
+              </>
+            ) : (
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={mfaBusy || !mfaStatus?.smtp_configured || !(mfaStatus?.email || userEmail)}
+                onClick={() => void handleEnable2FA(false)}
+                title={
+                  !mfaStatus?.smtp_configured
+                    ? "Configura COMPRESOR_SMTP_USERNAME y COMPRESOR_SMTP_PASSWORD en .env"
+                    : "Activa 2FA y envía 8 códigos de respaldo a tu correo"
+                }
+              >
+                {mfaBusy ? "Activando y enviando correo..." : "Activar 2FA y enviar respaldos"}
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {(mfaFeedback || mfaError) && (
+          <div className="panel-body" style={{ paddingTop: 0 }}>
+            {mfaError && (
+              <div className="alert alert-error" role="alert">
+                {mfaError}
+              </div>
+            )}
+            {mfaFeedback && (
+              <div className="alert alert-info" role="status">
+                {mfaFeedback}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      <Modal
+        open={generatedCodes !== null}
+        title="Tus 8 códigos de respaldo 2FA (un solo uso)"
+        onClose={() => setGeneratedCodes(null)}
+        footer={
+          <div className="toolbar" style={{ justifyContent: "space-between", width: "100%" }}>
+            <Button variant="secondary" onClick={() => void handleCopyBackupCodes()}>
+              {copiedCodes ? "✓ Códigos copiados" : "Copiar todos los códigos"}
+            </Button>
+            <Button variant="primary" onClick={() => setGeneratedCodes(null)}>
+              Ya los guardé
+            </Button>
+          </div>
+        }
+      >
+        <p className="panel-subtitle" style={{ marginTop: 0 }}>
+          También enviamos una copia oficial a tu correo electrónico. Cada código sirve una sola vez
+          si no tienes acceso temporal a tu bandeja de entrada.
+        </p>
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "1fr 1fr",
+            gap: 8,
+            marginTop: 12,
+          }}
+        >
+          {(generatedCodes ?? []).map((code) => (
+            <div
+              key={code}
+              className="mono"
+              style={{
+                padding: "10px 12px",
+                textAlign: "center",
+                borderRadius: 8,
+                border: "1px solid var(--color-border)",
+                background: "var(--color-surface-subtle)",
+                fontWeight: 700,
+                fontSize: 15,
+                letterSpacing: "0.08em",
+              }}
+            >
+              {code}
+            </div>
+          ))}
+        </div>
+      </Modal>
 
       {/* Dropzone de inicio rápido (Ley de Fitts: 0 clics de navegación) */}
       <section

@@ -58,6 +58,7 @@ class GoogleDriveProvider(CloudStorageProvider):
         self._settings = settings
         self._secrets = secret_store
         self._external_client = http_client
+        self._folder_cache: dict[tuple[str, tuple[str, ...]], tuple[float, str]] = {}
 
     @property
     def provider_id(self) -> str:
@@ -217,6 +218,9 @@ class GoogleDriveProvider(CloudStorageProvider):
 
     def disconnect(self, *, actor: str = "local_user") -> None:
         self._secrets.delete(self.provider_id, actor=actor)
+        clean_actor = actor.strip().lower() or "local_user"
+        for key in [k for k in self._folder_cache if k[0] == clean_actor]:
+            self._folder_cache.pop(key, None)
         logger.info("gdrive_disconnected", module_folder="app/storage/cloud/gdrive", actor=actor)
 
     def upload_file(
@@ -241,9 +245,17 @@ class GoogleDriveProvider(CloudStorageProvider):
 
         with self._client() as client:
             token = self._ensure_valid_access_token(client, actor=actor)
-            folder_id = self._ensure_folder_hierarchy(
-                client, token, [self._settings.gdrive_folder_name, month_folder]
-            )
+            folder_path = (self._settings.gdrive_folder_name, month_folder)
+            cache_key = (actor.strip().lower() or "local_user", folder_path)
+            cached = self._folder_cache.get(cache_key)
+            now_mono = time.monotonic()
+            folder_id: str | None
+            if cached is not None and (now_mono - cached[0]) < 300.0:
+                folder_id = cached[1]
+            else:
+                folder_id = self._ensure_folder_hierarchy(client, token, list(folder_path))
+                if folder_id:
+                    self._folder_cache[cache_key] = (now_mono, folder_id)
             session_uri = self._init_resumable_session(
                 client, token, target_name, file_size, parent_id=folder_id
             )

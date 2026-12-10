@@ -39,6 +39,8 @@ class CloudSecretStore:
         self._key_file = (base_dir / ".session_secret").resolve()
         self._aes_key = self._derive_key(master_secret)
         self._lock = threading.Lock()
+        self._cache_stat: tuple[int, int] | None = None
+        self._cache_data: dict[str, Any] | None = None
 
     def _derive_key(self, master_secret: str | None) -> bytes:
         if master_secret:
@@ -108,8 +110,15 @@ class CloudSecretStore:
 
     def _read_all(self) -> dict[str, Any]:
         if not self._path.is_file():
+            self._cache_stat = None
+            self._cache_data = None
             return {}
         try:
+            st = self._path.stat()
+            sig = (st.st_mtime_ns, st.st_size)
+            if self._cache_stat == sig and self._cache_data is not None:
+                return dict(self._cache_data)
+
             raw = self._path.read_bytes()
             parsed = json_fast.loads(raw)
             if not isinstance(parsed, dict):
@@ -119,7 +128,10 @@ class CloudSecretStore:
                 ciphertext = base64.b64decode(str(parsed["ciphertext"]))
                 plaintext = AESGCM(self._aes_key).decrypt(nonce, ciphertext, _AAD)
                 decrypted = json_fast.loads(plaintext)
-                return decrypted if isinstance(decrypted, dict) else {}
+                result = decrypted if isinstance(decrypted, dict) else {}
+                self._cache_stat = sig
+                self._cache_data = dict(result)
+                return result
 
             # Migración transparente: cifrar inmediatamente archivos heredados en texto plano
             if parsed:
@@ -153,3 +165,6 @@ class CloudSecretStore:
         if os.name != "nt":
             os.chmod(tmp, 0o600)
         os.replace(tmp, self._path)
+        st = self._path.stat()
+        self._cache_stat = (st.st_mtime_ns, st.st_size)
+        self._cache_data = dict(data)

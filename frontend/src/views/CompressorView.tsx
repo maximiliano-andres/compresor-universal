@@ -20,6 +20,11 @@ import { Button } from "../components/ui/Button";
 import { ComparisonBar } from "../components/ui/ComparisonBar";
 import { IconCompress, IconDownload, IconRefresh } from "../components/ui/Icons";
 import { Modal } from "../components/ui/Modal";
+import { PostCompressionModal } from "../components/compressor/PostCompressionModal";
+import {
+  CloudUploadResultModal,
+  type CloudUploadOutcome,
+} from "../components/cloud/CloudUploadResultModal";
 
 interface CompressorViewProps {
   documents: RegisteredDocument[];
@@ -63,6 +68,8 @@ export function CompressorView({
   const [autoCloudProvider, setAutoCloudProvider] = useState<string>("");
   const [autoCloudStatus, setAutoCloudStatus] = useState<string | null>(null);
   const [autoCloudLink, setAutoCloudLink] = useState<string | null>(null);
+  const [postModalOpen, setPostModalOpen] = useState(false);
+  const [autoCloudOutcome, setAutoCloudOutcome] = useState<CloudUploadOutcome | null>(null);
   const autoCloudProviderRef = useRef<string>("");
   autoCloudProviderRef.current = autoCloudProvider;
 
@@ -121,6 +128,9 @@ export function CompressorView({
       if (terminal.has(progress.status)) {
         setActiveBatchId(null);
         void onBatchCompleted();
+        if (progress.status !== "cancelled") {
+          setPostModalOpen(true);
+        }
         const targetCloud = autoCloudProviderRef.current;
         if (targetCloud) {
           const downloadableIds = progress.jobs
@@ -139,11 +149,37 @@ export function CompressorView({
                 setAutoCloudStatus(
                   `Auto-Sync completado en ${targetCloud}: ${res.uploaded.length} archivo(s) guardado(s).`,
                 );
+                setAutoCloudOutcome({
+                  providerLabel:
+                    targetCloud === "gdrive"
+                      ? "Google Drive"
+                      : targetCloud === "onedrive"
+                        ? "Microsoft OneDrive"
+                        : targetCloud.toUpperCase(),
+                  mode: "auto_sync",
+                  uploaded: res.uploaded,
+                  errors: res.errors.map((e) => ({
+                    label: progress.jobs.find((j) => j.job_id === e.job_id)?.filename ?? e.job_id,
+                    error: e.error,
+                  })),
+                });
               })
               .catch((err: unknown) => {
+                const msg = err instanceof Error ? err.message : "error de nube";
                 setAutoCloudStatus(
-                  `Auto-Sync falló (${err instanceof Error ? err.message : "error de nube"}). Tus archivos locales siguen listos.`,
+                  `Auto-Sync falló (${msg}). Tus archivos locales siguen listos.`,
                 );
+                setAutoCloudOutcome({
+                  providerLabel:
+                    targetCloud === "gdrive"
+                      ? "Google Drive"
+                      : targetCloud === "onedrive"
+                        ? "Microsoft OneDrive"
+                        : targetCloud.toUpperCase(),
+                  mode: "auto_sync",
+                  uploaded: [],
+                  errors: [{ label: "Auto-Sync a la nube", error: msg }],
+                });
               });
           }
         }
@@ -293,6 +329,7 @@ export function CompressorView({
     if (ids.length === 0) return;
     setBatchError(null);
     setBatchProgress(null);
+    setPostModalOpen(false);
     setElapsedSec(0);
 
     try {
@@ -360,22 +397,38 @@ export function CompressorView({
         <div className={`step-card ${currentStep === 1 ? "active" : ""}`}>
           <span className="step-num">1</span>
           <div>
-            <strong style={{ fontSize: 13 }}>Selección y Detección</strong>
-            <div className="panel-subtitle">Magic Bytes y validación</div>
+            <strong style={{ fontSize: 13 }}>
+              {uiMode === "simple" ? "Sube tus archivos" : "Selección y Detección"}
+            </strong>
+            <div className="panel-subtitle">
+              {uiMode === "simple" ? "Arrastra o elige desde tu equipo" : "Magic Bytes y validación"}
+            </div>
           </div>
         </div>
         <div className={`step-card ${currentStep === 2 ? "active" : ""}`}>
           <span className="step-num">2</span>
           <div>
-            <strong style={{ fontSize: 13 }}>Análisis y Estimación</strong>
-            <div className="panel-subtitle">Simulación sin tocar originales</div>
+            <strong style={{ fontSize: 13 }}>
+              {uiMode === "simple" ? "Elige la calidad" : "Análisis y Estimación"}
+            </strong>
+            <div className="panel-subtitle">
+              {uiMode === "simple"
+                ? "Sin perder nitidez ni tocar originales"
+                : "Simulación sin tocar originales"}
+            </div>
           </div>
         </div>
         <div className={`step-card ${currentStep === 3 ? "active" : ""}`}>
           <span className="step-num">3</span>
           <div>
-            <strong style={{ fontSize: 13 }}>Procesamiento y Validación</strong>
-            <div className="panel-subtitle">Cola asíncrona e integridad</div>
+            <strong style={{ fontSize: 13 }}>
+              {uiMode === "simple" ? "Comprime y descarga" : "Procesamiento y Validación"}
+            </strong>
+            <div className="panel-subtitle">
+              {uiMode === "simple"
+                ? "Listos para compartir o subir a tu nube"
+                : "Cola asíncrona e integridad"}
+            </div>
           </div>
         </div>
       </div>
@@ -994,6 +1047,31 @@ export function CompressorView({
           )}
         </div>
       )}
+
+      {/* Ventana automática post-compresión con acciones directas */}
+      <PostCompressionModal
+        key={batchProgress?.batch_id ?? "idle"}
+        open={postModalOpen}
+        progress={batchProgress}
+        connectedClouds={connectedClouds}
+        actor={preferences.actor}
+        autoCloudStatus={autoCloudStatus}
+        autoCloudLink={autoCloudLink}
+        onClose={() => {
+          setPostModalOpen(false);
+          setSelectedIds(new Set());
+        }}
+        onGoToResults={onGoToResults}
+        onAfterClear={() => {
+          void onBatchCompleted();
+        }}
+      />
+
+      {/* Modal detallado para resultado de Auto-Sync */}
+      <CloudUploadResultModal
+        outcome={autoCloudOutcome}
+        onClose={() => setAutoCloudOutcome(null)}
+      />
 
       {/* Modal de prevención de errores para Lossy */}
       <Modal

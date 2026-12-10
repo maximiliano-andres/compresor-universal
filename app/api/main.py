@@ -67,6 +67,13 @@ class BulkDownloadRequestBody(BaseModel):
     job_ids: list[str] = Field(min_length=1, max_length=5000)
 
 
+class ClearResultsRequestBody(BaseModel):
+    """Lista de job_ids ya descargados o guardados en la nube para limpiar del listado."""
+
+    job_ids: list[str] = Field(min_length=1, max_length=5000)
+    actor: str = "local_user"
+
+
 class CloudBatchUploadRequestBody(BaseModel):
     """Subida masiva de resultados validados (individuales o empaquetados en ZIP) a la nube."""
 
@@ -96,6 +103,28 @@ class Resend2FARequestBody(BaseModel):
     challenge_id: str = Field(min_length=8, max_length=128)
 
 
+def _read_tail_lines(path: Path, max_lines: int, chunk_size: int = 65_536) -> list[str]:
+    """Lee las últimas ``max_lines`` líneas desde el final sin cargar el archivo entero en RAM."""
+    if not path.is_file() or max_lines <= 0:
+        return []
+    file_size = path.stat().st_size
+    if file_size == 0:
+        return []
+    with path.open("rb") as fh:
+        pos = file_size
+        buffer = b""
+        newlines_found = 0
+        while pos > 0 and newlines_found <= max_lines:
+            read_len = min(chunk_size, pos)
+            pos -= read_len
+            fh.seek(pos)
+            chunk = fh.read(read_len)
+            buffer = chunk + buffer
+            newlines_found += chunk.count(b"\n")
+    lines = buffer.decode("utf-8", errors="replace").splitlines()
+    return lines[-max_lines:]
+
+
 _SESSION_COOKIE_NAME = "compresor_session"
 
 
@@ -119,6 +148,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     upload_limiter = SlidingWindowRateLimiter(
         max_requests=cfg.upload_rate_limit_per_minute, window_seconds=60.0
     )
+    auth_limiter = SlidingWindowRateLimiter(max_requests=20, window_seconds=60.0)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -181,6 +211,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
         response.headers.setdefault("Content-Security-Policy", _CSP_HEADER)
+        response.headers.setdefault(
+            "Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()"
+        )
+        proto = request.headers.get("x-forwarded-proto", "").lower()
+        if request.url.scheme == "https" or proto == "https":
+            response.headers.setdefault(
+                "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+            )
         return response
 
     @api.get("/api/health")
@@ -199,8 +237,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         entries: list[dict[str, Any]] = []
         if log_file.is_file():
-            raw_lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
-            for line in reversed(raw_lines[-limit:]):
+            raw_lines = _read_tail_lines(log_file, limit)
+            for line in reversed(raw_lines):
                 if not line.strip():
                     continue
                 try:
@@ -285,7 +323,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                 f"{cfg.max_file_size_mb} MB.",
                             )
                         handle.write(chunk)
-                registered.append(service.register_file(dest, actor=actor))
+                registered.append(
+                    await asyncio.to_thread(service.register_file, dest, actor=actor)
+                )
             except HTTPException:
                 raise
             except Exception as exc:
@@ -335,7 +375,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 path = service.get_download_path(jid)
                 if path is None:
                     continue
-                sha_hex = service.storage.compute_sha256(path)
+                sha_hex = str(item.get("sha256_output") or "") or service.storage.compute_sha256(
+                    path
+                )
                 try:
                     res = service.cloud.upload_validated_file(
                         body.auto_cloud_provider,
@@ -423,6 +465,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @api.get("/api/results")
     def list_results(limit: int = Query(default=200, ge=1, le=2000)) -> list[dict[str, Any]]:
         return service.list_results(limit=limit)
+
+    @api.post("/api/results/clear")
+    def clear_results(
+        request: Request,
+        body: ClearResultsRequestBody,
+    ) -> dict[str, Any]:
+        auth_user = getattr(request.state, "auth_user", None)
+        effective_actor = auth_user.email if auth_user is not None else body.actor
+        return service.clear_results(body.job_ids, actor=effective_actor)
 
     @api.post("/api/results/download-zip")
     def download_results_zip(body: BulkDownloadRequestBody) -> FileResponse:
@@ -586,7 +637,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @api.post("/api/auth/login-email")
-    def auth_login_email(body: EmailLoginRequestBody) -> dict[str, Any]:
+    def auth_login_email(request: Request, body: EmailLoginRequestBody) -> dict[str, Any]:
+        client_host = request.client.host if request.client else "local"
+        if not auth_limiter.allow(f"login:{client_host}"):
+            logger.warning(
+                "api_auth_rate_limited",
+                module_folder="app/api",
+                endpoint="/api/auth/login-email",
+                client_host=client_host,
+            )
+            raise HTTPException(
+                status_code=429,
+                detail="Demasiados intentos de inicio de sesión. Espera un minuto.",
+            )
         try:
             clean_email = service.auth.validate_email(body.email)
         except AuthError as exc:
@@ -614,6 +677,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def auth_verify_2fa(
         request: Request, body: Verify2FARequestBody, response: Response
     ) -> dict[str, Any]:
+        client_host = request.client.host if request.client else "local"
+        if not auth_limiter.allow(f"2fa:{client_host}"):
+            logger.warning(
+                "api_auth_rate_limited",
+                module_folder="app/api",
+                endpoint="/api/auth/2fa/verify",
+                client_host=client_host,
+            )
+            raise HTTPException(
+                status_code=429,
+                detail="Demasiados intentos de verificación 2FA. Espera un minuto.",
+            )
         try:
             session, token = service.auth.verify_2fa_challenge(
                 challenge_id=body.challenge_id, code=body.code
@@ -633,7 +708,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"authenticated": True, "user": session.model_dump(mode="json")}
 
     @api.post("/api/auth/2fa/resend")
-    def auth_resend_2fa(body: Resend2FARequestBody) -> dict[str, Any]:
+    def auth_resend_2fa(request: Request, body: Resend2FARequestBody) -> dict[str, Any]:
+        client_host = request.client.host if request.client else "local"
+        if not auth_limiter.allow(f"2fa_resend:{client_host}"):
+            raise HTTPException(
+                status_code=429,
+                detail="Demasiadas solicitudes de reenvío. Espera un minuto.",
+            )
         try:
             challenge = service.auth.resend_2fa_challenge(body.challenge_id)
             return {"challenge": challenge.model_dump(mode="json")}
@@ -663,6 +744,86 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except AuthError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
+    @api.get("/api/auth/2fa/status")
+    def auth_2fa_status(
+        request: Request,
+        email: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        target = getattr(request.state, "auth_email", None) or email
+        if not target or "@" not in target:
+            return {
+                "email": target or "",
+                "enabled": False,
+                "smtp_configured": service.auth.smtp_configured,
+                "backup_codes_remaining": 0,
+                "backup_codes_total": 8,
+                "enabled_at": None,
+                "updated_at": None,
+            }
+        try:
+            return service.auth.get_user_2fa_status(target).model_dump(mode="json")
+        except AuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    @api.post("/api/auth/2fa/enable")
+    def auth_2fa_enable(
+        request: Request,
+        email: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        target = getattr(request.state, "auth_email", None) or email
+        if not target:
+            raise HTTPException(
+                status_code=400,
+                detail="Inicia sesión con tu correo real para activar el doble factor (2FA).",
+            )
+        try:
+            status, backup_codes = service.auth.enable_user_2fa(target, regenerate=False)
+            return {
+                "status": status.model_dump(mode="json"),
+                "backup_codes": backup_codes,
+                "email_sent": True,
+            }
+        except AuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    @api.post("/api/auth/2fa/backup-codes/regenerate")
+    def auth_2fa_regenerate_codes(
+        request: Request,
+        email: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        target = getattr(request.state, "auth_email", None) or email
+        if not target:
+            raise HTTPException(
+                status_code=400,
+                detail="Inicia sesión con tu correo real para regenerar códigos de respaldo.",
+            )
+        try:
+            status, backup_codes = service.auth.enable_user_2fa(target, regenerate=True)
+            return {
+                "status": status.model_dump(mode="json"),
+                "backup_codes": backup_codes,
+                "email_sent": True,
+            }
+        except AuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    @api.post("/api/auth/2fa/disable")
+    def auth_2fa_disable(
+        request: Request,
+        email: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        target = getattr(request.state, "auth_email", None) or email
+        if not target:
+            raise HTTPException(
+                status_code=400,
+                detail="Inicia sesión con tu correo real para desactivar el doble factor (2FA).",
+            )
+        try:
+            status = service.auth.disable_user_2fa(target)
+            return {"status": status.model_dump(mode="json")}
+        except AuthError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
     @api.get("/api/cloud/{provider_id}/callback")
     def cloud_oauth_callback(
         request: Request,
@@ -689,7 +850,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status = service.cloud.complete_oauth(provider_id, code=code, state=state, actor=actor)
             real_email = status.account_label
             if real_email and service.auth.auth_enabled:
-                if service.auth.require_2fa and service.auth.smtp_configured:
+                if service.auth.is_2fa_required_for_user(real_email):
                     challenge = service.auth.create_2fa_challenge(
                         email=real_email, provider_id=provider_id
                     )
@@ -797,6 +958,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     remote_name=zip_name,
                     actor=effective,
                 )
+                for jid in body.job_ids:
+                    if service.get_download_path(jid) is not None:
+                        service.cloud.record_job_upload(res, actor=effective, job_id=jid)
                 return {
                     "provider_id": provider_id,
                     "mode": "zip",

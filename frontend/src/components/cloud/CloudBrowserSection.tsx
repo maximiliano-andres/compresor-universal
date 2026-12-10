@@ -8,12 +8,14 @@ import type {
   RegisteredDocument,
 } from "../../types/api";
 import { formatBytes, formatDateTime } from "../../utils/format";
+import type { UiMode } from "../layout/Sidebar";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { IconRefresh } from "../ui/Icons";
 
 interface CloudBrowserSectionProps {
   actor: string;
+  uiMode?: UiMode;
   onDocumentImported?: (doc: RegisteredDocument) => void;
 }
 
@@ -84,6 +86,7 @@ function FolderGlyph() {
 
 export function CloudBrowserSection({
   actor,
+  uiMode = "simple",
   onDocumentImported,
 }: CloudBrowserSectionProps) {
   const [provider, setProvider] = useState<"gdrive" | "onedrive">("gdrive");
@@ -456,8 +459,10 @@ export function CloudBrowserSection({
             <div style={{ display: "grid", gap: 4 }}>
               <strong>No se puede acceder a las carpetas de {providerTitle}</strong>
               <span>
-                {data.error_message ||
-                  `No se pudo obtener el listado de carpetas de ${providerTitle}.`}
+                {uiMode === "simple" && providerStatus?.configured === false
+                  ? `${providerTitle} todavía no está habilitado en este equipo.`
+                  : data.error_message ||
+                    `No se pudo obtener el listado de carpetas de ${providerTitle}.`}
               </span>
             </div>
             {providerStatus?.configured !== false && (
@@ -564,15 +569,15 @@ export function CloudBrowserSection({
             })}
           </div>
         ) : (
-          /* Vista de Lista detallada */
+          /* Vista de Lista empresarial */
           <div className="table-wrap">
-            <table className="table">
+            <table className="pro-list-table">
               <thead>
                 <tr>
-                  <th>Nombre</th>
+                  <th>Nombre del documento</th>
                   <th>Tipo</th>
                   <th className="text-right">Tamaño</th>
-                  <th>Modificado</th>
+                  <th>Fecha de modificación</th>
                   <th>Acciones</th>
                 </tr>
               </thead>
@@ -679,7 +684,10 @@ export function CloudBrowserSection({
             }}
           >
             <p className="panel-subtitle" style={{ margin: 0, fontSize: 12 }}>
-              🔒 {data.scope_note}
+              🔒{" "}
+              {uiMode === "simple"
+                ? "Solo leemos tus carpetas para mostrártelas; nunca borramos ni modificamos tus archivos en la nube."
+                : data.scope_note}
             </p>
             {providerStatus?.configured !== false && (
               <Button variant="ghost" size="sm" onClick={() => void handleReconnect()}>

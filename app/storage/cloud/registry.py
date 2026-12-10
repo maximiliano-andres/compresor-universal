@@ -127,4 +127,6 @@ class CloudUploadRegistry:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self._path.with_suffix(".tmp")
         tmp.write_bytes(json_fast.dumps_bytes(data, indent=True))
+        if os.name != "nt":
+            os.chmod(tmp, 0o600)
         os.replace(tmp, self._path)
