@@ -323,9 +323,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                 f"{cfg.max_file_size_mb} MB.",
                             )
                         handle.write(chunk)
-                registered.append(
-                    await asyncio.to_thread(service.register_file, dest, actor=actor)
-                )
+                registered.append(await asyncio.to_thread(service.register_file, dest, actor=actor))
             except HTTPException:
                 raise
             except Exception as exc:
@@ -502,8 +500,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    "Vista previa disponible únicamente para imágenes validadas "
-                    "(PNG/JPG/WebP/GIF)."
+                    "Vista previa disponible únicamente para imágenes validadas (PNG/JPG/WebP/GIF)."
                 ),
             )
         img_path, mime = found
@@ -658,9 +655,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         chosen = body.provider_id or detect_provider_for_email(clean_email) or "gdrive"
         if body.prefer_otp or chosen == "email_otp":
             try:
-                challenge = service.auth.create_2fa_challenge(
-                    email=clean_email, provider_id=chosen
-                )
+                challenge = service.auth.create_2fa_challenge(email=clean_email, provider_id=chosen)
                 return {"mode": "otp_required", "challenge": challenge.model_dump(mode="json")}
             except AuthError as exc:
                 raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
@@ -867,9 +862,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 _session, token = service.auth.issue_session(
                     email=real_email, provider_id=provider_id, verified_2fa=False
                 )
-                redirect = RedirectResponse(
-                    url=f"/?cloud_connected={provider_id}", status_code=302
-                )
+                redirect = RedirectResponse(url=f"/?cloud_connected={provider_id}", status_code=302)
                 redirect.set_cookie(
                     key=_SESSION_COOKIE_NAME,
                     value=token,

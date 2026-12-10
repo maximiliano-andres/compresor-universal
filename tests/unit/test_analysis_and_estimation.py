@@ -90,8 +90,7 @@ def test_analysis_blocks_signed_encrypted_proprietary_and_crypto(tmp_path: Path)
     pfx = tmp_path / "llave.pfx"
     pfx.write_bytes(
         b"\x30\x82\x01\x00\x02\x01\x03\x30\x82\x00\x50"
-        b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x01"
-        + b"\x00" * 16
+        b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x01" + b"\x00" * 16
     )
     a_pfx = analyzer.analyze(pfx, detector.detect(pfx))
     assert a_pfx.risk_level == RiskLevel.BLOCKED

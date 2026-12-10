@@ -179,9 +179,7 @@ class PdfCompressorAdapter(BaseCompressorAdapter):
                     obj["/Width"] = pil_img.width
                     obj["/Height"] = pil_img.height
                     obj["/ColorSpace"] = (
-                        pikepdf.Name.DeviceGray
-                        if pil_img.mode == "L"
-                        else pikepdf.Name.DeviceRGB
+                        pikepdf.Name.DeviceGray if pil_img.mode == "L" else pikepdf.Name.DeviceRGB
                     )
                     obj["/BitsPerComponent"] = 8
                     optimized_count += 1

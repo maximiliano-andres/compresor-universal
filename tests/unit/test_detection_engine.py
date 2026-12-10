@@ -212,8 +212,7 @@ def test_detect_structured_text_cad_3d_email_and_crypto(tmp_path: Path) -> None:
     pfx = tmp_path / "cert.pfx"
     pfx_payload = (
         b"\x30\x82\x01\x00\x02\x01\x03\x30\x82\x00\x50"
-        b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x01"
-        + b"\x00" * 16
+        b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x01" + b"\x00" * 16
     )
     pfx.write_bytes(pfx_payload)
     res_pfx = engine.detect(pfx)

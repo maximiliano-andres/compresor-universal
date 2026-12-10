@@ -73,8 +73,7 @@ def _infer_outcome_and_summary(event_dict: dict[str, Any]) -> tuple[str, str]:
         algo = event_dict.get("algorithm", "desconocido")
         return (
             "OK",
-            f"Compresión exitosa de {file_tag}: bajó de {orig} a {final} (-{pct}%) "
-            f"usando {algo}.",
+            f"Compresión exitosa de {file_tag}: bajó de {orig} a {final} (-{pct}%) usando {algo}.",
         )
 
     if event == "compression_no_size_reduction":

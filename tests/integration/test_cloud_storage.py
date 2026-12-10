@@ -282,9 +282,7 @@ def test_cloud_api_endpoints_and_audit_logging(tmp_path: Path) -> None:
         # 4. Subir, comprimir un JSON real y subir su resultado validado a S3
         item_json = '    {"campo": "valor_repetido_para_minificar", "ok": true}'
         payload = (
-            '{\n  "registros": [\n'
-            + ",\n".join(item_json for _ in range(25))
-            + "\n  ]\n}\n"
+            '{\n  "registros": [\n' + ",\n".join(item_json for _ in range(25)) + "\n  ]\n}\n"
         ).encode("utf-8")
         res_upload = client.post(
             "/api/files/upload",
@@ -483,9 +481,7 @@ def test_cloud_bloque_a_quota_folders_dedup_and_batch_zip(tmp_path: Path) -> Non
     with TestClient(app) as client:
         item_json = '    {"cuenta": "1001", "monto": 250000}'
         payload = (
-            '{\n  "asientos": [\n'
-            + ",\n".join(item_json for _ in range(20))
-            + "\n  ]\n}\n"
+            '{\n  "asientos": [\n' + ",\n".join(item_json for _ in range(20)) + "\n  ]\n}\n"
         ).encode("utf-8")
         res_up = client.post(
             "/api/files/upload",

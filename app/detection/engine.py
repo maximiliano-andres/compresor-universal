@@ -184,9 +184,7 @@ class FileDetectionEngine:
                     return inspect_pdf_structure(head, tail, file_size)
                 if sig.format_id == "png":
                     is_corrupted = file_size < 24 or (b"IEND" not in tail)
-                    warnings = (
-                        ("Imagen PNG truncada o sin bloque IEND.",) if is_corrupted else ()
-                    )
+                    warnings = ("Imagen PNG truncada o sin bloque IEND.",) if is_corrupted else ()
                     return InspectionOutcome(
                         format_id="png",
                         is_corrupted=is_corrupted,
@@ -213,8 +211,12 @@ class FileDetectionEngine:
             return pkcs12
 
         # 6. Formatos textuales y estructurados (JSON, XML, SVG, CSV, RTF, DXF, IFC, STEP, EML, TXT)
-        full_if_small = head if file_size <= _HEAD_READ_BYTES else (
-            self._read_prefix(path, file_size) if file_size <= _SMALL_FILE_THRESHOLD else None
+        full_if_small = (
+            head
+            if file_size <= _HEAD_READ_BYTES
+            else (
+                self._read_prefix(path, file_size) if file_size <= _SMALL_FILE_THRESHOLD else None
+            )
         )
         text_outcome = inspect_text_format(head, full_if_small)
         if text_outcome is not None:

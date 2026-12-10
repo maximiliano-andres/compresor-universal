@@ -278,15 +278,15 @@ def inspect_riff_or_bmff(head: bytes) -> InspectionOutcome | None:
 
 def inspect_pkcs12(head: bytes) -> InspectionOutcome | None:
     """Detecta contenedores criptográficos PKCS#12 (PFX / P12)."""
-    if len(head) >= 24 and head[0] == 0x30 and (
-        _PKCS7_DATA_OID in head[:256] or _PKCS12_PREFIX_OID in head[:256]
+    if (
+        len(head) >= 24
+        and head[0] == 0x30
+        and (_PKCS7_DATA_OID in head[:256] or _PKCS12_PREFIX_OID in head[:256])
     ):
         return InspectionOutcome(
             format_id="pfx",
             is_encrypted=True,
-            warnings=(
-                "Contenedor criptográfico PKCS#12 (PFX/P12) protegido: no modificable.",
-            ),
+            warnings=("Contenedor criptográfico PKCS#12 (PFX/P12) protegido: no modificable.",),
         )
     return None
 
@@ -305,9 +305,7 @@ def inspect_text_format(
         try:
             text = sample.decode("latin-1")
             # Evitar falsos positivos de binarios aleatorios en latin-1
-            non_printable = sum(
-                1 for ch in text[:1024] if ord(ch) < 32 and ch not in "\r\n\t\f"
-            )
+            non_printable = sum(1 for ch in text[:1024] if ord(ch) < 32 and ch not in "\r\n\t\f")
             if non_printable > max(5, len(text[:1024]) // 20):
                 return None
         except UnicodeDecodeError:

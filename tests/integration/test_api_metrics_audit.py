@@ -48,9 +48,7 @@ def test_api_full_workflow_upload_simulate_process_download_and_audit(tmp_path: 
     )
 
     # 3. Simulación real (Modo 2) para el PDF
-    sim_res = client.post(
-        f"/api/files/estimate/{pdf_doc_id}?mode=simulation&actor=ana_finanzas"
-    )
+    sim_res = client.post(f"/api/files/estimate/{pdf_doc_id}?mode=simulation&actor=ana_finanzas")
     assert sim_res.status_code == 200
     sim_data = sim_res.json()
     assert sim_data["estimate"]["mode"] == "simulation"

@@ -102,8 +102,7 @@ def test_proprietary_cad_email_and_crypto_are_explicitly_blocked(tmp_path: Path)
     pfx = pipeline.storage.originals_dir / "certificado.pfx"
     pfx.write_bytes(
         b"\x30\x82\x01\x00\x02\x01\x03\x30\x82\x00\x50"
-        b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x01"
-        + b"\x00" * 16
+        b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x01" + b"\x00" * 16
     )
     res_pfx = pipeline.process_file(pfx)
     assert res_pfx.status == "blocked"

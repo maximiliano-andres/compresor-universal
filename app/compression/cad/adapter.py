@@ -13,7 +13,7 @@ from app.core.models import CompressionRequest, CompressionResult
 
 _GLB_MAGIC = b"glTF"
 _GLB_CHUNK_JSON = 0x4E4F534A  # 'JSON'
-_GLB_CHUNK_BIN = 0x004E4942   # 'BIN\0'
+_GLB_CHUNK_BIN = 0x004E4942  # 'BIN\0'
 
 
 class CadAnd3DCompressorAdapter(BaseCompressorAdapter):

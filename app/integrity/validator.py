@@ -686,11 +686,13 @@ class IntegrityValidator:
     ) -> None:
         try:
             orig_lines = [
-                ln.strip() for ln in original.read_text(encoding="utf-8-sig").splitlines()
+                ln.strip()
+                for ln in original.read_text(encoding="utf-8-sig").splitlines()
                 if ln.strip()
             ]
             proc_lines = [
-                ln.strip() for ln in processed.read_text(encoding="utf-8-sig").splitlines()
+                ln.strip()
+                for ln in processed.read_text(encoding="utf-8-sig").splitlines()
                 if ln.strip()
             ]
             if fmt == "dxf":

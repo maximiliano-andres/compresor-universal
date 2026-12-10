@@ -45,8 +45,7 @@ class CompressionEstimator:
                 recommended_technique="none",
                 risk_level=analysis.risk_level,
                 confidence=ConfidenceLevel.UNKNOWN,
-                notes=analysis.blockers
-                or ("El formato no admite optimización lossless segura.",),
+                notes=analysis.blockers or ("El formato no admite optimización lossless segura.",),
             )
 
         summary = analysis.structure_summary
@@ -260,9 +259,7 @@ class CompressionEstimator:
     ) -> CompressionEstimate:
         """Modo 3: Registra los valores reales obtenidos tras el procesamiento definitivo."""
         effective_final = (
-            min(result.original_size, result.final_size)
-            if result.success
-            else result.original_size
+            min(result.original_size, result.final_size) if result.success else result.original_size
         )
         return CompressionEstimate(
             mode=EstimationMode.ACTUAL,

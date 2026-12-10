@@ -80,8 +80,7 @@ def _run_full_http_audit(client: TestClient, settings: Settings, tmp_path: Path)
     pfx_path = src_dir / "certificado.pfx"
     pfx_path.write_bytes(
         b"\x30\x82\x01\x00\x02\x01\x03\x30\x82\x00\x50"
-        b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x01"
-        + b"\x00" * 16
+        b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x01" + b"\x00" * 16
     )
     fake_exe_pdf = src_dir / "falso_ejecutable.pdf"
     fake_exe_pdf.write_bytes(b"MZ\x90\x00\x03\x00\x00\x00" + b"\x00" * 64)

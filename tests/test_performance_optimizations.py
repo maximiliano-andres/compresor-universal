@@ -294,4 +294,3 @@ def test_clear_results_removes_record_and_processed_file_preserving_audit(tmp_pa
     # La auditoría inmutable conserva el historial y registra la limpieza
     audit = client.get("/api/audit?limit=50").json()
     assert any(a["outcome"] == "results_cleared" for a in audit)
-

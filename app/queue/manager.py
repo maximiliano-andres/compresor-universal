@@ -224,17 +224,14 @@ class ProcessingQueue:
                 return self.get_batch_progress(batch_id)
 
             batch.status = str(BatchStatus.RUNNING)
-            pending_rows = (
-                session.execute(
-                    select(JobORM, DocumentORM)
-                    .join(DocumentORM, JobORM.document_id == DocumentORM.id)
-                    .where(
-                        JobORM.batch_id == batch_id,
-                        JobORM.status == str(JobStatus.PENDING),
-                    )
+            pending_rows = session.execute(
+                select(JobORM, DocumentORM)
+                .join(DocumentORM, JobORM.document_id == DocumentORM.id)
+                .where(
+                    JobORM.batch_id == batch_id,
+                    JobORM.status == str(JobStatus.PENDING),
                 )
-                .all()
-            )
+            ).all()
             tasks_to_run = [
                 WorkerTask(
                     job_id=job.id,
@@ -302,14 +299,11 @@ class ProcessingQueue:
             if batch is None:
                 raise KeyError(f"Lote no encontrado: {batch_id}")
 
-            rows = (
-                session.execute(
-                    select(JobORM, DocumentORM)
-                    .join(DocumentORM, JobORM.document_id == DocumentORM.id)
-                    .where(JobORM.batch_id == batch_id)
-                )
-                .all()
-            )
+            rows = session.execute(
+                select(JobORM, DocumentORM)
+                .join(DocumentORM, JobORM.document_id == DocumentORM.id)
+                .where(JobORM.batch_id == batch_id)
+            ).all()
             counts: dict[str, int] = {
                 "pending": 0,
                 "running": 0,

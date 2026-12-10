@@ -224,7 +224,6 @@ class CompressorService:
             executed = [_run_one(entry) for entry in prepared]
 
         for doc_id, doc_path, job_id, started_at, outcome in executed:
-
             finished_at = datetime.now(UTC)
             orig_size = outcome.detected.file_size
             final_size = (
@@ -243,9 +242,7 @@ class CompressorService:
                 if outcome.compression is not None
                 else round((finished_at - started_at).total_seconds() * 1000.0, 2)
             )
-            algorithm = (
-                outcome.compression.algorithm if outcome.compression is not None else "none"
-            )
+            algorithm = outcome.compression.algorithm if outcome.compression is not None else "none"
             validation_passed = (
                 outcome.validation.passed
                 if outcome.validation is not None
@@ -370,53 +367,44 @@ class CompressorService:
     def list_documents(self, *, limit: int = 200) -> list[dict[str, Any]]:
         """Lista los documentos registrados con su última estimación y análisis en 1 sola query."""
         with self.db.session_scope() as session:
-            est_ranked = (
-                select(
-                    EstimateORM.id.label("est_id"),
-                    EstimateORM.document_id.label("est_doc_id"),
-                    func.row_number()
-                    .over(
-                        partition_by=EstimateORM.document_id,
-                        order_by=(EstimateORM.created_at.desc(), EstimateORM.id.desc()),
-                    )
-                    .label("rn"),
+            est_ranked = select(
+                EstimateORM.id.label("est_id"),
+                EstimateORM.document_id.label("est_doc_id"),
+                func.row_number()
+                .over(
+                    partition_by=EstimateORM.document_id,
+                    order_by=(EstimateORM.created_at.desc(), EstimateORM.id.desc()),
                 )
-                .subquery()
-            )
-            ana_ranked = (
-                select(
-                    AnalysisORM.id.label("ana_id"),
-                    AnalysisORM.document_id.label("ana_doc_id"),
-                    func.row_number()
-                    .over(
-                        partition_by=AnalysisORM.document_id,
-                        order_by=(AnalysisORM.analyzed_at.desc(), AnalysisORM.id.desc()),
-                    )
-                    .label("rn"),
+                .label("rn"),
+            ).subquery()
+            ana_ranked = select(
+                AnalysisORM.id.label("ana_id"),
+                AnalysisORM.document_id.label("ana_doc_id"),
+                func.row_number()
+                .over(
+                    partition_by=AnalysisORM.document_id,
+                    order_by=(AnalysisORM.analyzed_at.desc(), AnalysisORM.id.desc()),
                 )
-                .subquery()
-            )
+                .label("rn"),
+            ).subquery()
             latest_est_alias = aliased(EstimateORM)
             latest_ana_alias = aliased(AnalysisORM)
 
-            rows = (
-                session.execute(
-                    select(DocumentORM, latest_est_alias, latest_ana_alias)
-                    .outerjoin(
-                        est_ranked,
-                        (est_ranked.c.est_doc_id == DocumentORM.id) & (est_ranked.c.rn == 1),
-                    )
-                    .outerjoin(latest_est_alias, latest_est_alias.id == est_ranked.c.est_id)
-                    .outerjoin(
-                        ana_ranked,
-                        (ana_ranked.c.ana_doc_id == DocumentORM.id) & (ana_ranked.c.rn == 1),
-                    )
-                    .outerjoin(latest_ana_alias, latest_ana_alias.id == ana_ranked.c.ana_id)
-                    .order_by(DocumentORM.registered_at.desc())
-                    .limit(limit)
+            rows = session.execute(
+                select(DocumentORM, latest_est_alias, latest_ana_alias)
+                .outerjoin(
+                    est_ranked,
+                    (est_ranked.c.est_doc_id == DocumentORM.id) & (est_ranked.c.rn == 1),
                 )
-                .all()
-            )
+                .outerjoin(latest_est_alias, latest_est_alias.id == est_ranked.c.est_id)
+                .outerjoin(
+                    ana_ranked,
+                    (ana_ranked.c.ana_doc_id == DocumentORM.id) & (ana_ranked.c.rn == 1),
+                )
+                .outerjoin(latest_ana_alias, latest_ana_alias.id == ana_ranked.c.ana_id)
+                .order_by(DocumentORM.registered_at.desc())
+                .limit(limit)
+            ).all()
 
             output: list[dict[str, Any]] = []
             for doc, latest_est, latest_ana in rows:
@@ -457,16 +445,13 @@ class CompressorService:
     def list_results(self, *, limit: int = 200) -> list[dict[str, Any]]:
         """Lista los resultados procesados ordenados del más reciente al más antiguo."""
         with self.db.session_scope() as session:
-            rows = (
-                session.execute(
-                    select(ProcessingResultORM, JobORM, DocumentORM)
-                    .join(JobORM, ProcessingResultORM.job_id == JobORM.id)
-                    .join(DocumentORM, JobORM.document_id == DocumentORM.id)
-                    .order_by(ProcessingResultORM.completed_at.desc())
-                    .limit(limit)
-                )
-                .all()
-            )
+            rows = session.execute(
+                select(ProcessingResultORM, JobORM, DocumentORM)
+                .join(JobORM, ProcessingResultORM.job_id == JobORM.id)
+                .join(DocumentORM, JobORM.document_id == DocumentORM.id)
+                .order_by(ProcessingResultORM.completed_at.desc())
+                .limit(limit)
+            ).all()
             results: list[dict[str, Any]] = []
             for res, job, doc in rows:
                 raw_warnings = (
@@ -522,10 +507,7 @@ class CompressorService:
             for res in rows:
                 if res.output_path:
                     candidate = Path(res.output_path).resolve()
-                    if (
-                        candidate.is_relative_to(self.storage.processed_dir)
-                        and candidate.is_file()
-                    ):
+                    if candidate.is_relative_to(self.storage.processed_dir) and candidate.is_file():
                         try:
                             freed_bytes += candidate.stat().st_size
                             candidate.unlink(missing_ok=True)
@@ -575,18 +557,15 @@ class CompressorService:
     def get_batch_downloadable_job_ids(self, batch_id: str) -> list[str]:
         """Devuelve los ``job_id`` validados y descargables pertenecientes a un lote."""
         with self.db.session_scope() as session:
-            rows = (
-                session.execute(
-                    select(JobORM.id, ProcessingResultORM.output_path)
-                    .join(ProcessingResultORM, ProcessingResultORM.job_id == JobORM.id)
-                    .where(
-                        JobORM.batch_id == batch_id,
-                        ProcessingResultORM.validation_passed.is_(True),
-                        ProcessingResultORM.output_path.is_not(None),
-                    )
+            rows = session.execute(
+                select(JobORM.id, ProcessingResultORM.output_path)
+                .join(ProcessingResultORM, ProcessingResultORM.job_id == JobORM.id)
+                .where(
+                    JobORM.batch_id == batch_id,
+                    ProcessingResultORM.validation_passed.is_(True),
+                    ProcessingResultORM.output_path.is_not(None),
                 )
-                .all()
-            )
+            ).all()
             return [job_id for job_id, out_path in rows if out_path and Path(out_path).is_file()]
 
     def create_results_zip(self, job_ids: list[str], *, target_zip: Path) -> int:
@@ -599,19 +578,16 @@ class CompressorService:
         used_names: set[str] = set()
 
         with self.db.session_scope() as session:
-            rows = (
-                session.execute(
-                    select(ProcessingResultORM, JobORM, DocumentORM)
-                    .join(JobORM, ProcessingResultORM.job_id == JobORM.id)
-                    .join(DocumentORM, JobORM.document_id == DocumentORM.id)
-                    .where(
-                        JobORM.id.in_(job_ids),
-                        ProcessingResultORM.validation_passed.is_(True),
-                        ProcessingResultORM.output_path.is_not(None),
-                    )
+            rows = session.execute(
+                select(ProcessingResultORM, JobORM, DocumentORM)
+                .join(JobORM, ProcessingResultORM.job_id == JobORM.id)
+                .join(DocumentORM, JobORM.document_id == DocumentORM.id)
+                .where(
+                    JobORM.id.in_(job_ids),
+                    ProcessingResultORM.validation_passed.is_(True),
+                    ProcessingResultORM.output_path.is_not(None),
                 )
-                .all()
-            )
+            ).all()
 
             with zipfile.ZipFile(
                 target_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6
@@ -699,10 +675,7 @@ class CompressorService:
             if not res.output_path or not res.validation_passed:
                 return None
             candidate = Path(res.output_path).resolve()
-            if (
-                not candidate.is_relative_to(self.storage.processed_dir)
-                or not candidate.is_file()
-            ):
+            if not candidate.is_relative_to(self.storage.processed_dir) or not candidate.is_file():
                 return None
             return candidate, mime
 

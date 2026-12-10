@@ -71,9 +71,7 @@ class CloudSecretStore:
                 entry = data.get(provider_id)
             return dict(entry) if isinstance(entry, dict) else None
 
-    def set(
-        self, provider_id: str, payload: dict[str, Any], *, actor: str = "local_user"
-    ) -> None:
+    def set(self, provider_id: str, payload: dict[str, Any], *, actor: str = "local_user") -> None:
         key = self._make_key(provider_id, actor)
         with self._lock:
             data = self._read_all()
