@@ -67,6 +67,13 @@ class BulkDownloadRequestBody(BaseModel):
     job_ids: list[str] = Field(min_length=1, max_length=5000)
 
 
+class ClearResultsRequestBody(BaseModel):
+    """Lista de job_ids ya descargados o guardados en la nube para limpiar del listado."""
+
+    job_ids: list[str] = Field(min_length=1, max_length=5000)
+    actor: str = "local_user"
+
+
 class CloudBatchUploadRequestBody(BaseModel):
     """Subida masiva de resultados validados (individuales o empaquetados en ZIP) a la nube."""
 
@@ -94,6 +101,28 @@ class Resend2FARequestBody(BaseModel):
     """Solicitud de reenvío de código 2FA por correo SMTP."""
 
     challenge_id: str = Field(min_length=8, max_length=128)
+
+
+def _read_tail_lines(path: Path, max_lines: int, chunk_size: int = 65_536) -> list[str]:
+    """Lee las últimas ``max_lines`` líneas desde el final sin cargar el archivo entero en RAM."""
+    if not path.is_file() or max_lines <= 0:
+        return []
+    file_size = path.stat().st_size
+    if file_size == 0:
+        return []
+    with path.open("rb") as fh:
+        pos = file_size
+        buffer = b""
+        newlines_found = 0
+        while pos > 0 and newlines_found <= max_lines:
+            read_len = min(chunk_size, pos)
+            pos -= read_len
+            fh.seek(pos)
+            chunk = fh.read(read_len)
+            buffer = chunk + buffer
+            newlines_found += chunk.count(b"\n")
+    lines = buffer.decode("utf-8", errors="replace").splitlines()
+    return lines[-max_lines:]
 
 
 _SESSION_COOKIE_NAME = "compresor_session"
@@ -199,8 +228,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         entries: list[dict[str, Any]] = []
         if log_file.is_file():
-            raw_lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
-            for line in reversed(raw_lines[-limit:]):
+            raw_lines = _read_tail_lines(log_file, limit)
+            for line in reversed(raw_lines):
                 if not line.strip():
                     continue
                 try:
@@ -285,7 +314,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                 f"{cfg.max_file_size_mb} MB.",
                             )
                         handle.write(chunk)
-                registered.append(service.register_file(dest, actor=actor))
+                registered.append(
+                    await asyncio.to_thread(service.register_file, dest, actor=actor)
+                )
             except HTTPException:
                 raise
             except Exception as exc:
@@ -335,7 +366,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 path = service.get_download_path(jid)
                 if path is None:
                     continue
-                sha_hex = service.storage.compute_sha256(path)
+                sha_hex = str(item.get("sha256_output") or "") or service.storage.compute_sha256(
+                    path
+                )
                 try:
                     res = service.cloud.upload_validated_file(
                         body.auto_cloud_provider,
@@ -423,6 +456,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @api.get("/api/results")
     def list_results(limit: int = Query(default=200, ge=1, le=2000)) -> list[dict[str, Any]]:
         return service.list_results(limit=limit)
+
+    @api.post("/api/results/clear")
+    def clear_results(
+        request: Request,
+        body: ClearResultsRequestBody,
+    ) -> dict[str, Any]:
+        auth_user = getattr(request.state, "auth_user", None)
+        effective_actor = auth_user.email if auth_user is not None else body.actor
+        return service.clear_results(body.job_ids, actor=effective_actor)
 
     @api.post("/api/results/download-zip")
     def download_results_zip(body: BulkDownloadRequestBody) -> FileResponse:

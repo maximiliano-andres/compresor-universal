@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { apiClient } from "./api/client";
 import { Sidebar, type NavRoute, type UiMode } from "./components/layout/Sidebar";
 import { Topbar } from "./components/layout/Topbar";
@@ -16,13 +16,28 @@ import type {
   User2FAStatus,
 } from "./types/api";
 import { CompressorView } from "./views/CompressorView";
-import { CloudBrowserSection } from "./components/cloud/CloudBrowserSection";
-import { DashboardView } from "./views/DashboardView";
-import { DocsAndLogsView } from "./views/DocsAndLogsView";
-import { HistoryView } from "./views/HistoryView";
 import { LoginView } from "./views/LoginView";
-import { ResultsView } from "./views/ResultsView";
-import { SettingsView } from "./views/SettingsView";
+
+const CloudBrowserSection = lazy(() =>
+  import("./components/cloud/CloudBrowserSection").then((m) => ({
+    default: m.CloudBrowserSection,
+  })),
+);
+const DashboardView = lazy(() =>
+  import("./views/DashboardView").then((m) => ({ default: m.DashboardView })),
+);
+const DocsAndLogsView = lazy(() =>
+  import("./views/DocsAndLogsView").then((m) => ({ default: m.DocsAndLogsView })),
+);
+const HistoryView = lazy(() =>
+  import("./views/HistoryView").then((m) => ({ default: m.HistoryView })),
+);
+const ResultsView = lazy(() =>
+  import("./views/ResultsView").then((m) => ({ default: m.ResultsView })),
+);
+const SettingsView = lazy(() =>
+  import("./views/SettingsView").then((m) => ({ default: m.SettingsView })),
+);
 
 export function App() {
   const [uiMode, setUiMode] = useState<UiMode>(() => {
@@ -70,10 +85,6 @@ export function App() {
       setAuthInfo(me);
       if (me.authenticated && me.user?.email) {
         setPreferences((prev) => ({ ...prev, actor: me.user!.email }));
-        void apiClient
-          .get2FAStatus(me.user.email)
-          .then(setMfaStatus)
-          .catch(() => setMfaStatus(null));
       } else {
         setMfaStatus(null);
       }
@@ -114,20 +125,57 @@ export function App() {
     void refreshAuth();
   }, [refreshAuth]);
 
-  const handleAuthenticated = useCallback((user: AuthUserSession) => {
-    setUrl2FAChallenge(null);
-    setPreferences((prev) => ({ ...prev, actor: user.email }));
-    setAuthInfo((prev) =>
-      prev ? { ...prev, authenticated: true, user } : prev,
-    );
+  const refresh2FAStatus = useCallback(async (email?: string | null) => {
+    if (!email) {
+      setMfaStatus(null);
+      return;
+    }
+    try {
+      const st = await apiClient.get2FAStatus(email);
+      setMfaStatus(st);
+    } catch {
+      // keep previous status on transient error
+    }
   }, []);
+
+  useEffect(() => {
+    if (authInfo?.authenticated && authInfo.user?.email) {
+      void refresh2FAStatus(authInfo.user.email);
+    }
+  }, [authInfo?.authenticated, authInfo?.user?.email, refresh2FAStatus]);
+
+  const handleAuthenticated = useCallback(
+    (user: AuthUserSession) => {
+      setUrl2FAChallenge(null);
+      setPreferences((prev) => ({ ...prev, actor: user.email }));
+      setAuthInfo((prev) =>
+        prev ? { ...prev, authenticated: true, user } : prev,
+      );
+      if (user.verified_2fa) {
+        setMfaStatus((prev) =>
+          prev ?? {
+            email: user.email,
+            enabled: true,
+            smtp_configured: true,
+            backup_codes_remaining: 0,
+            backup_codes_total: 8,
+            enabled_at: null,
+            updated_at: null,
+          },
+        );
+      }
+      void refresh2FAStatus(user.email);
+    },
+    [refresh2FAStatus],
+  );
 
   const handleOpen2FAModal = useCallback(() => {
     setMfaModalMsg(null);
     setMfaModalErr(null);
     setMfaModalCodes(null);
     setMfaModalOpen(true);
-  }, []);
+    void refresh2FAStatus(authInfo?.user?.email ?? null);
+  }, [authInfo?.user?.email, refresh2FAStatus]);
 
   const handleToggle2FAFromModal = useCallback(
     async (action: "enable" | "regenerate" | "disable") => {
@@ -220,12 +268,26 @@ export function App() {
     void refreshDashboard();
     void refreshDocuments();
     void refreshResults();
-
-    const timer = window.setInterval(() => {
-      void refreshDashboard();
-    }, 10_000);
-    return () => window.clearInterval(timer);
   }, [canLoadWorkspaceData, refreshDashboard, refreshDocuments, refreshResults]);
+
+  useEffect(() => {
+    if (!canLoadWorkspaceData || activeRoute !== "dashboard") return;
+    const pollIfVisible = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void refreshDashboard();
+    };
+    const timer = window.setInterval(pollIfVisible, 10_000);
+    const onVisibilityChange = () => {
+      if (!document.hidden) {
+        void refreshDashboard();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [canLoadWorkspaceData, activeRoute, refreshDashboard]);
 
   const handleQuickUploadFromDashboard = useCallback(
     async (fileList: FileList) => {
@@ -318,68 +380,76 @@ export function App() {
         />
 
         <main className="main-content">
-          {activeRoute === "dashboard" && (
-            <DashboardView
-              summary={dashboard}
-              userEmail={authInfo?.user?.email ?? null}
-              loading={loadingDashboard}
-              onRefresh={() => void refreshDashboard()}
-              onQuickUpload={handleQuickUploadFromDashboard}
-              onGoToCompressor={() => handleNavigate("compressor")}
-              onGoToDocs={() => handleNavigate("docs")}
-              on2FAStatusChanged={setMfaStatus}
-            />
-          )}
+          <Suspense
+            fallback={
+              <div className="surface-card" style={{ padding: 24, textAlign: "center" }}>
+                <span className="muted">Cargando sección...</span>
+              </div>
+            }
+          >
+            {activeRoute === "dashboard" && (
+              <DashboardView
+                summary={dashboard}
+                userEmail={authInfo?.user?.email ?? null}
+                loading={loadingDashboard}
+                onRefresh={() => void refreshDashboard()}
+                onQuickUpload={handleQuickUploadFromDashboard}
+                onGoToCompressor={() => handleNavigate("compressor")}
+                onGoToDocs={() => handleNavigate("docs")}
+                on2FAStatusChanged={setMfaStatus}
+              />
+            )}
 
-          {activeRoute === "compressor" && (
-            <CompressorView
-              documents={documents}
-              preselectedIds={preselectedIds}
-              uiMode={uiMode}
-              preferences={preferences}
-              onUpdatePreferences={setPreferences}
-              onDocumentsChanged={async () => {
-                await Promise.all([refreshDocuments(), refreshDashboard()]);
-              }}
-              onBatchCompleted={handleBatchCompleted}
-              onGoToResults={() => handleNavigate("results")}
-            />
-          )}
+            {activeRoute === "compressor" && (
+              <CompressorView
+                documents={documents}
+                preselectedIds={preselectedIds}
+                uiMode={uiMode}
+                preferences={preferences}
+                onUpdatePreferences={setPreferences}
+                onDocumentsChanged={async () => {
+                  await Promise.all([refreshDocuments(), refreshDashboard()]);
+                }}
+                onBatchCompleted={handleBatchCompleted}
+                onGoToResults={() => handleNavigate("results")}
+              />
+            )}
 
-          {activeRoute === "cloud" && (
-            <CloudBrowserSection
-              actor={authInfo?.user?.email ?? preferences.actor}
-              uiMode={uiMode}
-              onDocumentImported={(doc) => {
-                void Promise.all([refreshDocuments(), refreshDashboard()]);
-                setPreselectedIds([doc.document_id]);
-                setActiveRoute("compressor");
-              }}
-            />
-          )}
+            {activeRoute === "cloud" && (
+              <CloudBrowserSection
+                actor={authInfo?.user?.email ?? preferences.actor}
+                uiMode={uiMode}
+                onDocumentImported={(doc) => {
+                  void Promise.all([refreshDocuments(), refreshDashboard()]);
+                  setPreselectedIds([doc.document_id]);
+                  setActiveRoute("compressor");
+                }}
+              />
+            )}
 
-          {activeRoute === "results" && (
-            <ResultsView
-              results={results}
-              uiMode={uiMode}
-              actor={preferences.actor}
-              loading={loadingResults}
-              onRefresh={() => void refreshResults()}
-            />
-          )}
+            {activeRoute === "results" && (
+              <ResultsView
+                results={results}
+                uiMode={uiMode}
+                actor={preferences.actor}
+                loading={loadingResults}
+                onRefresh={() => void refreshResults()}
+              />
+            )}
 
-          {activeRoute === "history" && <HistoryView />}
+            {activeRoute === "history" && <HistoryView />}
 
-          {activeRoute === "docs" && <DocsAndLogsView />}
+            {activeRoute === "docs" && <DocsAndLogsView />}
 
-          {activeRoute === "settings" && (
-            <SettingsView
-              preferences={preferences}
-              authenticatedEmail={authInfo?.user?.email ?? null}
-              smtpConfigured={authInfo?.smtp_configured ?? false}
-              onUpdatePreferences={setPreferences}
-            />
-          )}
+            {activeRoute === "settings" && (
+              <SettingsView
+                preferences={preferences}
+                authenticatedEmail={authInfo?.user?.email ?? null}
+                smtpConfigured={authInfo?.smtp_configured ?? false}
+                onUpdatePreferences={setPreferences}
+              />
+            )}
+          </Suspense>
         </main>
       </div>
 

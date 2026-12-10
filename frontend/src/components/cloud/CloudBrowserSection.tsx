@@ -569,15 +569,15 @@ export function CloudBrowserSection({
             })}
           </div>
         ) : (
-          /* Vista de Lista detallada */
+          /* Vista de Lista empresarial */
           <div className="table-wrap">
-            <table className="table">
+            <table className="pro-list-table">
               <thead>
                 <tr>
-                  <th>Nombre</th>
+                  <th>Nombre del documento</th>
                   <th>Tipo</th>
                   <th className="text-right">Tamaño</th>
-                  <th>Modificado</th>
+                  <th>Fecha de modificación</th>
                   <th>Acciones</th>
                 </tr>
               </thead>

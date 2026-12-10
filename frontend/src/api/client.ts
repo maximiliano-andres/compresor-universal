@@ -159,6 +159,16 @@ export const apiClient = {
   getResults: (limit = 200) =>
     requestJson<ProcessingResultItem[]>(`/api/results?limit=${limit}`),
 
+  clearResults: (jobIds: string[], actor: string) =>
+    requestJson<{ cleared_count: number; freed_bytes: number; cleared_job_ids: string[] }>(
+      "/api/results/clear",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ job_ids: jobIds, actor }),
+      },
+    ),
+
   getAudit: (filters: {
     actor?: string;
     detected_format?: string;

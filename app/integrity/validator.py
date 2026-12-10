@@ -14,7 +14,7 @@ import docx
 import pikepdf
 import zstandard as zstd
 from defusedxml import ElementTree as DefusedET
-from PIL import Image, ImageSequence
+from PIL import Image, ImageChops
 from pptx import Presentation
 from pypdf import PdfReader
 from python_calamine import CalamineWorkbook
@@ -504,20 +504,41 @@ class IntegrityValidator:
         semantic: list[CheckDetail],
         failures: list[str],
     ) -> None:
+        chops_modes = {"L", "LA", "RGB", "RGBA", "CMYK"}
         try:
             with Image.open(original) as orig_img, Image.open(processed) as proc_img:
-                orig_frames = [f.copy() for f in ImageSequence.Iterator(orig_img)]
-                proc_frames = [f.copy() for f in ImageSequence.Iterator(proc_img)]
+                orig_n = int(getattr(orig_img, "n_frames", 1))
+                proc_n = int(getattr(proc_img, "n_frames", 1))
+                frames_ok = orig_n == proc_n
+                dims_ok = frames_ok
+                pixels_ok = True
 
-                frames_ok = len(orig_frames) == len(proc_frames)
-                dims_ok = frames_ok and all(
-                    o.size == p.size for o, p in zip(orig_frames, proc_frames, strict=True)
-                )
+                if frames_ok:
+                    for frame_idx in range(orig_n):
+                        if orig_n > 1:
+                            orig_img.seek(frame_idx)
+                            proc_img.seek(frame_idx)
+                        if orig_img.size != proc_img.size:
+                            dims_ok = False
+                            break
+                        if mode == CompressionMode.LOSSLESS and pixels_ok:
+                            proc_cmp = (
+                                proc_img
+                                if proc_img.mode == orig_img.mode
+                                else proc_img.convert(orig_img.mode)
+                            )
+                            if orig_img.mode in chops_modes:
+                                diff = ImageChops.difference(orig_img, proc_cmp)
+                                if diff.getbbox() is not None:
+                                    pixels_ok = False
+                            elif orig_img.tobytes() != proc_cmp.tobytes():
+                                pixels_ok = False
+
                 structural.append(
                     CheckDetail(
                         name="image_decode_and_dimensions",
                         passed=dims_ok,
-                        message=f"Frames: {len(orig_frames)}, Dimensión: {orig_img.size}",
+                        message=f"Frames: {orig_n}, Dimensión: {orig_img.size}",
                     )
                 )
                 if not dims_ok:
@@ -525,10 +546,6 @@ class IntegrityValidator:
                     return
 
                 if mode == CompressionMode.LOSSLESS:
-                    pixels_ok = all(
-                        o.tobytes() == p.convert(o.mode).tobytes()
-                        for o, p in zip(orig_frames, proc_frames, strict=True)
-                    )
                     semantic.append(
                         CheckDetail(
                             name="image_lossless_pixel_exact",

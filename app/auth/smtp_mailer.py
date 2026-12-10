@@ -2,17 +2,46 @@
 
 from __future__ import annotations
 
+import io
 import smtplib
 import ssl
 from collections.abc import Callable
 from datetime import UTC, datetime
 from email.message import EmailMessage
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from app.core.config import Settings
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_LOGO_CANDIDATES = (
+    _PROJECT_ROOT / "frontend" / "public" / "img" / "max_andres_head_256.webp",
+    _PROJECT_ROOT / "frontend" / "dist" / "img" / "max_andres_head_256.webp",
+)
+
+
+@lru_cache(maxsize=1)
+def _load_inline_logo_png() -> bytes | None:
+    """Carga el logo del proyecto y lo convierte a PNG 96x96 para máxima compatibilidad email."""
+    logo_path = next((p for p in _LOGO_CANDIDATES if p.is_file()), None)
+    if logo_path is None:
+        return None
+    try:
+        from PIL import Image
+
+        with Image.open(logo_path) as img:
+            rgba = img.convert("RGBA")
+            rgba.thumbnail((96, 96))
+            buf = io.BytesIO()
+            rgba.save(buf, format="PNG", optimize=True)
+            return buf.getvalue()
+    except Exception as exc:
+        logger.warning("smtp_logo_load_failed", module_folder="app/auth", error=str(exc))
+        return None
 
 
 class SMTPDeliveryError(RuntimeError):
@@ -30,9 +59,24 @@ def _render_enterprise_email(
     subtitle: str,
     body_html: str,
     footer_note: str,
+    has_inline_logo: bool = False,
 ) -> str:
     """Plantilla HTML comercial empresarial compatible con Gmail, Outlook y Apple Mail."""
     year = datetime.now(UTC).year
+    logo_cell_html = (
+        """<td style="width:44px;height:44px;vertical-align:middle;">
+             <img src="cid:brand_logo" alt="Compresor Documental Pro" width="42" height="42"
+                  style="display:block;width:42px;height:42px;border-radius:10px;
+                         border:1px solid rgba(255,255,255,0.22);" />
+           </td>"""
+        if has_inline_logo
+        else """<td style="width:38px;height:38px;border-radius:10px;
+                   background-color:#2563eb;text-align:center;
+                   vertical-align:middle;color:#ffffff;font-weight:800;
+                   font-size:15px;letter-spacing:0.03em;">
+          CD
+        </td>"""
+    )
     return f"""<!DOCTYPE html>
 <html lang="es">
 <head>
@@ -63,12 +107,7 @@ def _render_enterprise_email(
                   <td valign="middle">
                     <table role="presentation" cellspacing="0" cellpadding="0" border="0">
                       <tr>
-                        <td style="width:38px;height:38px;border-radius:10px;
-                                   background-color:#2563eb;text-align:center;
-                                   vertical-align:middle;color:#ffffff;font-weight:800;
-                                   font-size:15px;letter-spacing:0.03em;">
-                          CD
-                        </td>
+                        {logo_cell_html}
                         <td style="padding-left:12px;">
                           <div style="color:#ffffff;font-size:16px;font-weight:700;
                                       line-height:1.2;letter-spacing:-0.01em;">
@@ -156,6 +195,7 @@ class SMTPMailer:
     ) -> None:
         self._settings = settings
         self._smtp_factory = smtp_factory
+        self._logo_png: bytes | None = _load_inline_logo_png()
 
     @property
     def is_configured(self) -> bool:
@@ -255,6 +295,7 @@ class SMTPMailer:
                 "segura de 30 días en Compresor Documental Universal Pro."
             ),
             body_html=body_html,
+            has_inline_logo=self._logo_png is not None,
             footer_note=(
                 "Consejo de seguridad: nunca compartas este código con terceros. Si no fuiste tú "
                 "quien solicitó el acceso, puedes ignorar este correo con total tranquilidad."
@@ -391,6 +432,7 @@ class SMTPMailer:
                 "códigos de respaldo para garantizar acceso continuo en caso de emergencia."
             ),
             body_html=body_html,
+            has_inline_logo=self._logo_png is not None,
             footer_note=(
                 "Si no solicitaste esta activación, cierra sesión de inmediato en Compresor "
                 "Documental Pro y actualiza la seguridad de tu cuenta de correo."
@@ -471,6 +513,7 @@ class SMTPMailer:
                 "completa sobre tus documentos y nube conectada."
             ),
             body_html=body_html,
+            has_inline_logo=self._logo_png is not None,
             footer_note=(
                 "Si no reconoces este acceso, cierra tu sesión inmediatamente y revisa los "
                 "permisos de aplicaciones conectadas en tu cuenta de Google o Microsoft."
@@ -526,6 +569,7 @@ class SMTPMailer:
                 "correctamente y ya puede enviar notificaciones de seguridad."
             ),
             body_html=body_html,
+            has_inline_logo=self._logo_png is not None,
             footer_note="Este es un correo automático de verificación de infraestructura.",
         )
         self._send_message(to_email=to_email, subject=subject, plain=plain, html=html, kind="test")
@@ -557,6 +601,17 @@ class SMTPMailer:
         msg["To"] = to_email
         msg.set_content(plain)
         msg.add_alternative(html, subtype="html")
+        if self._logo_png is not None:
+            html_part = msg.get_body(preferencelist=("html",))
+            if html_part is not None:
+                html_part.add_related(
+                    self._logo_png,
+                    maintype="image",
+                    subtype="png",
+                    cid="<brand_logo>",
+                    filename="logo.png",
+                    disposition="inline",
+                )
 
         host = self._settings.smtp_host or ""
         port = self._settings.smtp_port

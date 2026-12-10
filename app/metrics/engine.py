@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import psutil
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 
 from app.storage.database import DatabaseManager
 from app.storage.orm import AuditLogORM, DocumentORM, JobORM, MetricsRecordORM, ProcessingResultORM
@@ -83,13 +83,22 @@ class MetricsEngine:
 
         with self._db.session_scope() as session:
             total_docs = session.execute(select(func.count(DocumentORM.id))).scalar_one()
-            total_jobs = session.execute(select(func.count(JobORM.id))).scalar_one()
-            successful_jobs = session.execute(
-                select(func.count(JobORM.id)).where(JobORM.status.in_(["completed", "skipped"]))
-            ).scalar_one()
-            failed_jobs = session.execute(
-                select(func.count(JobORM.id)).where(JobORM.status == "failed")
-            ).scalar_one()
+            job_counts = session.execute(
+                select(
+                    func.count(JobORM.id),
+                    func.coalesce(
+                        func.sum(case((JobORM.status.in_(["completed", "skipped"]), 1), else_=0)),
+                        0,
+                    ),
+                    func.coalesce(
+                        func.sum(case((JobORM.status == "failed", 1), else_=0)),
+                        0,
+                    ),
+                )
+            ).one()
+            total_jobs = int(job_counts[0] or 0)
+            successful_jobs = int(job_counts[1] or 0)
+            failed_jobs = int(job_counts[2] or 0)
 
             # Totales reales de bytes originales vs finales en resultados procesados
             totals_row = session.execute(

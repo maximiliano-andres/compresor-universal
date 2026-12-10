@@ -6,6 +6,7 @@ import type {
   TwoFactorChallengeInfo,
 } from "../types/api";
 import { Badge } from "../components/ui/Badge";
+import { BrandLogo } from "../components/ui/BrandLogo";
 import { Button } from "../components/ui/Button";
 
 interface LoginViewProps {
@@ -195,9 +196,12 @@ export function LoginView({
       <div className="login-shell">
         {/* Columna Izquierda: Identidad Fintech, Seguridad y Valor */}
         <section className="login-brand-panel" aria-label="Información de seguridad">
-          <div className="login-brand-badge">
-            <span className="login-brand-dot" />
-            <span>Compresor Documental Universal Pro</span>
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <BrandLogo size={44} />
+            <div className="login-brand-badge">
+              <span className="login-brand-dot" />
+              <span>Compresor Documental Universal Pro</span>
+            </div>
           </div>
 
           <div style={{ display: "grid", gap: 12 }}>

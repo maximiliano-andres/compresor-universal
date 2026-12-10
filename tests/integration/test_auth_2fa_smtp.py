@@ -425,6 +425,7 @@ def test_2fa_enable_sends_enterprise_backup_codes_and_single_use_verify(tmp_path
         assert html_part is not None
         html_body = html_part.get_content()
         assert "Compresor Documental Universal Pro" in html_body
+        assert "cid:brand_logo" in html_body
         assert codes[0] in html_body
 
         # Verificar que ningún código en texto plano quedó guardado en disco (.mfa_users.json)

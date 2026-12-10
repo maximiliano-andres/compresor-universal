@@ -436,12 +436,21 @@ class AuthService:
         )
 
         if send_alert and self._mailer.is_configured:
-            with contextlib.suppress(SMTPDeliveryError):
-                self._mailer.send_login_alert(
-                    to_email=clean_email,
-                    provider_label=self._provider_label(provider_id),
-                    verified_2fa=verified_2fa,
-                )
+            provider_label = self._provider_label(provider_id)
+
+            def _send_alert_bg() -> None:
+                with contextlib.suppress(SMTPDeliveryError):
+                    self._mailer.send_login_alert(
+                        to_email=clean_email,
+                        provider_label=provider_label,
+                        verified_2fa=verified_2fa,
+                    )
+
+            threading.Thread(
+                target=_send_alert_bg,
+                name="compresor-login-alert",
+                daemon=True,
+            ).start()
 
         return session, token
 

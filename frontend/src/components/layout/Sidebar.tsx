@@ -1,4 +1,5 @@
 import type { HostTelemetry } from "../../types/api";
+import { BrandLogo } from "../ui/BrandLogo";
 import {
   IconBook,
   IconCloudLock,
@@ -77,9 +78,7 @@ export function Sidebar({
       />
       <aside className={`sidebar ${mobileOpen ? "open" : ""}`} aria-label="Navegación principal">
         <div className="sidebar-brand">
-          <div className="brand-mark" aria-hidden="true">
-            CD
-          </div>
+          <BrandLogo size={38} />
           <div>
             <div className="brand-title">Compresor Pro</div>
             <div className="brand-subtitle">
