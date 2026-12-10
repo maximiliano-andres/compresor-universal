@@ -74,6 +74,14 @@ class CompressionEngine:
         # Validación de seguridad previa y chequeo de bloqueos
         if analysis.risk_level == RiskLevel.BLOCKED or not analysis.lossless_supported:
             reason = "; ".join(analysis.blockers) or "Formato bloqueado o no soportado."
+            logger.warning(
+                "compression_blocked",
+                module_folder="app/compression",
+                file_path=str(original_path),
+                parent_dir=str(original_path.parent),
+                detected_format=detected.detected_format,
+                reason=reason,
+            )
             return CompressionResult(
                 success=False,
                 output_path=None,
@@ -101,6 +109,13 @@ class CompressionEngine:
 
         adapter = self.get_adapter(detected.detected_format)
         if adapter is None:
+            logger.warning(
+                "compression_no_adapter",
+                module_folder="app/compression",
+                file_path=str(original_path),
+                parent_dir=str(original_path.parent),
+                detected_format=detected.detected_format,
+            )
             return CompressionResult(
                 success=False,
                 output_path=None,
@@ -125,10 +140,29 @@ class CompressionEngine:
 
         result = adapter.compress(request)
 
+        if not result.success:
+            logger.error(
+                "compression_adapter_failed",
+                module_folder="app/compression",
+                adapter=adapter.name,
+                file_path=str(original_path),
+                parent_dir=str(original_path.parent),
+                detected_format=detected.detected_format,
+                error=result.error,
+            )
+
         # Garantía estricta: nunca ejecutar operación lossy si no fue autorizada explícitamente
         if result.compression_mode == CompressionMode.LOSSY and not effective_lossy:
             if output_path.exists():
                 output_path.unlink(missing_ok=True)
+            logger.error(
+                "compression_lossy_policy_violation",
+                module_folder="app/compression",
+                adapter=adapter.name,
+                file_path=str(original_path),
+                parent_dir=str(original_path.parent),
+                detected_format=detected.detected_format,
+            )
             return CompressionResult(
                 success=False,
                 output_path=None,
@@ -155,6 +189,18 @@ class CompressionEngine:
                 *result.warnings,
                 "Archivo ya óptimo: la compresión no redujo el tamaño original (ahorro 0%).",
             )
+            logger.warning(
+                "compression_no_size_reduction",
+                module_folder="app/compression",
+                adapter=adapter.name,
+                algorithm=result.algorithm,
+                file_path=str(original_path),
+                parent_dir=str(original_path.parent),
+                detected_format=detected.detected_format,
+                original_size=original_size,
+                attempted_final_size=result.final_size,
+                warnings=list(warnings),
+            )
             return CompressionResult(
                 success=True,
                 output_path=None,
@@ -164,6 +210,34 @@ class CompressionEngine:
                 final_size=original_size,
                 duration_ms=result.duration_ms,
                 warnings=warnings,
+            )
+
+        if result.success and result.compression_mode == CompressionMode.PASSTHROUGH:
+            logger.warning(
+                "compression_passthrough",
+                module_folder="app/compression",
+                adapter=adapter.name,
+                algorithm=result.algorithm,
+                file_path=str(original_path),
+                parent_dir=str(original_path.parent),
+                detected_format=detected.detected_format,
+                original_size=original_size,
+                warnings=list(result.warnings),
+            )
+        elif result.success:
+            logger.info(
+                "compression_succeeded",
+                module_folder="app/compression",
+                adapter=adapter.name,
+                algorithm=result.algorithm,
+                file_path=str(original_path),
+                parent_dir=str(original_path.parent),
+                detected_format=detected.detected_format,
+                original_size=original_size,
+                final_size=result.final_size,
+                saved_bytes=result.saved_bytes,
+                reduction_pct=result.reduction_pct,
+                duration_ms=result.duration_ms,
             )
 
         return result

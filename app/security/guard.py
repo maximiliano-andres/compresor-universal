@@ -16,6 +16,9 @@ from app.core.exceptions import (
     SecurityViolationError,
     ZipBombError,
 )
+from app.core.logging import get_logger
+
+logger = get_logger(__name__)
 
 _WINDOWS_DRIVE_RE = re.compile(r"^[a-zA-Z]:")
 
@@ -58,10 +61,24 @@ class SecurityGuard:
             raise SecurityViolationError(f"La ruta no corresponde a un archivo regular: {resolved}")
 
         if not os.access(resolved, os.R_OK):
+            logger.error(
+                "security_permission_denied",
+                module_folder="app/security",
+                file_path=str(resolved),
+                parent_dir=str(resolved.parent),
+            )
             raise PermissionDeniedError(f"Sin permisos de lectura para el archivo: {resolved}")
 
         size = resolved.stat().st_size
         if size > self._settings.max_file_size_bytes:
+            logger.error(
+                "security_file_size_limit_exceeded",
+                module_folder="app/security",
+                file_path=str(resolved),
+                parent_dir=str(resolved.parent),
+                file_size=size,
+                limit_bytes=self._settings.max_file_size_bytes,
+            )
             raise FileSizeLimitError(
                 f"El archivo ({size} bytes) supera el límite máximo permitido "
                 f"de {self._settings.max_file_size_mb} MB."
@@ -163,6 +180,12 @@ class SecurityGuard:
                 check=False,
             )
         except subprocess.TimeoutExpired as exc:
+            logger.error(
+                "security_subprocess_timeout",
+                module_folder="app/security",
+                command=args[0],
+                timeout_seconds=effective_timeout,
+            )
             raise ResourceLimitError(
                 f"El proceso externo superó el timeout de {effective_timeout}s."
             ) from exc

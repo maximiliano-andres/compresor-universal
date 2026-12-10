@@ -5,25 +5,28 @@ from __future__ import annotations
 import bz2
 import gzip
 import hashlib
-import json
 import lzma
 import struct
 import zipfile
 from pathlib import Path
 
 import docx
-import openpyxl
 import pikepdf
 import zstandard as zstd
 from defusedxml import ElementTree as DefusedET
 from PIL import Image, ImageSequence
 from pptx import Presentation
 from pypdf import PdfReader
+from python_calamine import CalamineWorkbook
 
+from app.core import json_fast
 from app.core.config import Settings
 from app.core.enums import CompressionMode
+from app.core.logging import get_logger
 from app.core.models import CheckDetail, FileAnalysis, ValidationResult
 from app.storage.manager import StorageManager
+
+logger = get_logger(__name__)
 
 
 class IntegrityValidator:
@@ -160,6 +163,26 @@ class IntegrityValidator:
 
         all_checks = [*binary_checks, *structural_checks, *semantic_checks]
         passed = original_intact and not failures and all(c.passed for c in all_checks)
+
+        if not passed:
+            logger.error(
+                "integrity_validation_failed",
+                module_folder="app/integrity",
+                file_path=str(original_path),
+                parent_dir=str(original_path.parent),
+                detected_format=fmt,
+                original_intact=original_intact,
+                failure_reasons=failures,
+            )
+        else:
+            logger.info(
+                "integrity_validation_passed",
+                module_folder="app/integrity",
+                file_path=str(original_path),
+                parent_dir=str(original_path.parent),
+                detected_format=fmt,
+                checks_count=len(all_checks),
+            )
 
         return ValidationResult(
             passed=passed,
@@ -328,27 +351,24 @@ class IntegrityValidator:
                 if not sem_ok:
                     failures.append("Contenido semántico de DOCX difiere tras optimización.")
             elif fmt in {"xlsx", "xlsm"}:
-                wb_orig = openpyxl.load_workbook(original, read_only=True, data_only=False)
-                wb_proc = openpyxl.load_workbook(processed, read_only=True, data_only=False)
-                try:
-                    sheets_ok = wb_orig.sheetnames == wb_proc.sheetnames
-                    cells_ok = sheets_ok
-                    if sheets_ok:
-                        for name in wb_orig.sheetnames:
-                            rows_o = list(wb_orig[name].iter_rows(values_only=True))
-                            rows_p = list(wb_proc[name].iter_rows(values_only=True))
-                            if rows_o != rows_p:
-                                cells_ok = False
-                                break
-                finally:
-                    wb_orig.close()
-                    wb_proc.close()
+                # Validación semántica ultrarrápida usando python-calamine (motor Rust)
+                wb_orig = CalamineWorkbook.from_path(str(original))
+                wb_proc = CalamineWorkbook.from_path(str(processed))
+                sheets_ok = wb_orig.sheet_names == wb_proc.sheet_names
+                cells_ok = sheets_ok
+                if sheets_ok:
+                    for name in wb_orig.sheet_names:
+                        rows_o = wb_orig.get_sheet_by_name(name).to_python()
+                        rows_p = wb_proc.get_sheet_by_name(name).to_python()
+                        if rows_o != rows_p:
+                            cells_ok = False
+                            break
 
                 semantic.append(
                     CheckDetail(
                         name="xlsx_semantic_sheets_and_cells",
                         passed=cells_ok,
-                        message="Hojas y celdas idénticas"
+                        message="Hojas y celdas idénticas (calamine Rust)"
                         if cells_ok
                         else "Discrepancia en hojas o celdas",
                     )
@@ -535,9 +555,11 @@ class IntegrityValidator:
         failures: list[str],
     ) -> None:
         try:
-            orig_obj = json.loads(original.read_text(encoding="utf-8-sig"))
-            proc_obj = json.loads(processed.read_text(encoding="utf-8-sig"))
-            structural.append(CheckDetail(name="json_valid_parse", passed=True, message="JSON OK"))
+            orig_obj = json_fast.loads(original.read_bytes())
+            proc_obj = json_fast.loads(processed.read_bytes())
+            structural.append(
+                CheckDetail(name="json_valid_parse", passed=True, message="JSON OK (orjson)")
+            )
             sem_ok = orig_obj == proc_obj
             semantic.append(
                 CheckDetail(
@@ -610,8 +632,8 @@ class IntegrityValidator:
 
             o_jlen, _ = struct.unpack_from("<II", raw_o, 12)
             p_jlen, _ = struct.unpack_from("<II", raw_p, 12)
-            o_json = json.loads(raw_o[20 : 20 + o_jlen].decode("utf-8"))
-            p_json = json.loads(raw_p[20 : 20 + p_jlen].decode("utf-8"))
+            o_json = json_fast.loads(raw_o[20 : 20 + o_jlen])
+            p_json = json_fast.loads(raw_p[20 : 20 + p_jlen])
             json_ok = o_json == p_json
             semantic.append(
                 CheckDetail(

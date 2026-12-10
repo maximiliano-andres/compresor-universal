@@ -3,22 +3,25 @@
 from __future__ import annotations
 
 import gzip
-import json
 import re
 import time
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
 
+from app.core import json_fast
 from app.core.config import Settings
 from app.core.enums import ConfidenceLevel, EstimationMode, RiskLevel, SupportStatus
 from app.core.exceptions import OriginalIntegrityError
+from app.core.logging import get_logger
 from app.core.models import CompressionEstimate, CompressionResult, FileAnalysis
 from app.storage.manager import StorageManager
 
 SimulatorFn = Callable[[Path, Path, FileAnalysis], Path | None]
 
 _MAX_SIMULATION_DIRECT_BYTES = 100 * 1024 * 1024  # 100 MB
+
+logger = get_logger(__name__)
 
 
 class CompressionEstimator:
@@ -195,6 +198,14 @@ class CompressionEstimator:
                 )
 
             if produced is None or not produced.is_file():
+                logger.warning(
+                    "estimation_simulation_unavailable",
+                    module_folder="app/estimation",
+                    file_path=str(original_path),
+                    parent_dir=str(original_path.parent),
+                    detected_format=detected.detected_format,
+                    technique=technique,
+                )
                 return CompressionEstimate(
                     mode=EstimationMode.SIMULATION,
                     original_size=original_size,
@@ -213,6 +224,17 @@ class CompressionEstimator:
 
         # Si el resultado simulado no reduce tamaño, reportar 0% de ahorro honestamente
         effective_size = min(original_size, sim_size)
+        logger.info(
+            "estimation_simulation_completed",
+            module_folder="app/estimation",
+            file_path=str(original_path),
+            parent_dir=str(original_path.parent),
+            detected_format=detected.detected_format,
+            original_size=original_size,
+            simulated_size=sim_size,
+            effective_size=effective_size,
+            elapsed_sec=elapsed,
+        )
         notes = (
             ("Simulación real completada en copia temporal aislada.",)
             if sim_size < original_size
@@ -265,10 +287,8 @@ class CompressionEstimator:
         fmt = analysis.detected_file.detected_format
 
         if fmt == "json":
-            raw = original_path.read_text(encoding="utf-8-sig")
-            parsed = json.loads(raw)
-            minified = json.dumps(parsed, separators=(",", ":"), ensure_ascii=False)
-            staged_output.write_text(minified, encoding="utf-8")
+            parsed = json_fast.loads(original_path.read_bytes())
+            staged_output.write_bytes(json_fast.dumps_bytes(parsed))
             return staged_output
 
         if fmt in {"xml", "svg"}:

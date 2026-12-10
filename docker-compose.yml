@@ -1,0 +1,42 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-compresor}
+      POSTGRES_USER: ${POSTGRES_USER:-compresor}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cambiar_en_produccion}
+    volumes:
+      - compresor_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-compresor} -d ${POSTGRES_DB:-compresor}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      COMPRESOR_DATA_DIR: /app/data
+      COMPRESOR_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-compresor}:${POSTGRES_PASSWORD:-cambiar_en_produccion}@postgres:5432/${POSTGRES_DB:-compresor}
+      COMPRESOR_MAX_WORKERS: ${COMPRESOR_MAX_WORKERS:-4}
+      COMPRESOR_MAX_RAM_PER_WORKER_MB: ${COMPRESOR_MAX_RAM_PER_WORKER_MB:-512}
+      COMPRESOR_UPLOAD_RATE_LIMIT_PER_MINUTE: ${COMPRESOR_UPLOAD_RATE_LIMIT_PER_MINUTE:-120}
+    volumes:
+      - compresor_data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+
+volumes:
+  compresor_pgdata:
+  compresor_data:

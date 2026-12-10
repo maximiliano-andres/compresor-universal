@@ -111,24 +111,66 @@ def test_png_and_tiff_lossless_preserve_exact_pixels(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_jpeg_respects_lossless_policy_and_requires_explicit_lossy_opt_in(tmp_path: Path) -> None:
+def test_jpeg_lossless_mozjpeg_and_explicit_lossy_opt_in(tmp_path: Path) -> None:
     storage, detector, analyzer, compressor = _setup_pipeline(tmp_path)
 
     jpg_path = tmp_path / "foto.jpg"
-    img = Image.new("RGB", (300, 300), color=(120, 150, 200))
-    img.save(jpg_path, format="JPEG", quality=98)
+    img = Image.new("RGB", (300, 300))
+    px = img.load()
+    assert px is not None
+    for y in range(300):
+        for x in range(300):
+            px[x, y] = (x % 256, y % 256, (x + y) % 256)
+    img.save(jpg_path, format="JPEG", quality=95)
 
     analysis = analyzer.analyze(jpg_path, detector.detect(jpg_path))
     with storage.staging_workspace("jpg-lossless") as ws:
-        res_default = compressor.compress(analysis=analysis, output_path=ws / "out.jpg")
+        out_ll = ws / "out_lossless.jpg"
+        res_default = compressor.compress(analysis=analysis, output_path=out_ll)
         assert res_default.success is True
-        assert res_default.compression_mode == CompressionMode.PASSTHROUGH
-        assert res_default.output_path is None
-        assert res_default.saved_bytes == 0
+        assert res_default.compression_mode == CompressionMode.LOSSLESS
+        assert res_default.algorithm == "jpeg_mozjpeg_lossless_huffman"
+        assert res_default.output_path is not None
+        assert res_default.saved_bytes > 0
+        # 100% idéntico píxel a píxel
+        with Image.open(jpg_path) as orig_i, Image.open(res_default.output_path) as opt_i:
+            assert orig_i.tobytes() == opt_i.tobytes()
 
     with storage.staging_workspace("jpg-lossy") as ws:
         res_lossy = compressor.compress(
             analysis=analysis, output_path=ws / "out_lossy.jpg", allow_lossy=True
+        )
+        assert res_lossy.success is True
+        assert res_lossy.compression_mode == CompressionMode.LOSSY
+        assert res_lossy.saved_bytes > 0
+
+
+@pytest.mark.unit
+def test_webp_lossy_passthrough_in_lossless_mode_and_optimizes_when_lossy_authorized(
+    tmp_path: Path,
+) -> None:
+    storage, detector, analyzer, compressor = _setup_pipeline(tmp_path)
+
+    webp_path = tmp_path / "foto_web.webp"
+    img = Image.new("RGB", (300, 300))
+    px = img.load()
+    assert px is not None
+    for y in range(300):
+        for x in range(300):
+            px[x, y] = ((x * 3) % 256, (y * 5) % 256, (x ^ y) % 256)
+    img.save(webp_path, format="WEBP", lossless=False, quality=98)
+
+    analysis = analyzer.analyze(webp_path, detector.detect(webp_path))
+    with storage.staging_workspace("webp-ll") as ws:
+        res_ll = compressor.compress(analysis=analysis, output_path=ws / "out.webp")
+        assert res_ll.success is True
+        assert res_ll.compression_mode == CompressionMode.PASSTHROUGH
+        assert res_ll.saved_bytes == 0
+        assert any("lossy" in w.lower() for w in res_ll.warnings)
+
+    with storage.staging_workspace("webp-lossy") as ws:
+        res_lossy = compressor.compress(
+            analysis=analysis, output_path=ws / "out_lossy.webp", allow_lossy=True
         )
         assert res_lossy.success is True
         assert res_lossy.compression_mode == CompressionMode.LOSSY

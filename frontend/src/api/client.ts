@@ -1,16 +1,29 @@
 import type {
   AuditRecord,
+  AuthMeResponse,
+  AuthUserSession,
   BatchProgress,
   BatchSubmitResponse,
+  CloudBatchUploadResponse,
+  CloudBrowseResult,
+  CloudProviderStatus,
+  CloudQuotaInfo,
+  CloudUploadHistoryEntry,
+  CloudUploadResult,
   DashboardSummary,
+  DiagnosticLogsResponse,
+  EmailLoginResponse,
   FormatsResponse,
   ProcessingResultItem,
   RegisteredDocument,
+  StorageCleanupResponse,
+  StorageStats,
+  TwoFactorChallengeInfo,
   UploadResponse,
 } from "../types/api";
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init);
+  const response = await fetch(url, { credentials: "same-origin", ...init });
   if (!response.ok) {
     let detail = `Error HTTP ${response.status}`;
     try {
@@ -26,6 +39,48 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const apiClient = {
   getHealth: () => requestJson<{ status: string; app: string }>("/api/health"),
+
+  getAuthMe: () => requestJson<AuthMeResponse>("/api/auth/me"),
+
+  loginWithEmail: (
+    email: string,
+    providerId?: "gdrive" | "onedrive" | "email_otp",
+    preferOtp = false,
+  ) =>
+    requestJson<EmailLoginResponse>("/api/auth/login-email", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email,
+        provider_id: providerId ?? null,
+        prefer_otp: preferOtp,
+      }),
+    }),
+
+  verify2FA: (challengeId: string, code: string) =>
+    requestJson<{ authenticated: boolean; user: AuthUserSession }>("/api/auth/2fa/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ challenge_id: challengeId, code }),
+    }),
+
+  resend2FA: (challengeId: string) =>
+    requestJson<{ challenge: TwoFactorChallengeInfo }>("/api/auth/2fa/resend", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ challenge_id: challengeId }),
+    }),
+
+  logout: () =>
+    requestJson<{ logged_out: boolean }>("/api/auth/logout", { method: "POST" }),
+
+  sendSmtpTest: (email?: string) => {
+    const query = email?.trim() ? `?email=${encodeURIComponent(email.trim())}` : "";
+    return requestJson<{ status: string; recipient: string }>(
+      `/api/auth/smtp/test${query}`,
+      { method: "POST" },
+    );
+  },
 
   getDashboard: () => requestJson<DashboardSummary>("/api/dashboard"),
 
@@ -96,8 +151,118 @@ export const apiClient = {
 
   getFormats: () => requestJson<FormatsResponse>("/api/formats"),
 
+  getLogs: (source: "all" | "errors" = "errors", limit = 150) =>
+    requestJson<DiagnosticLogsResponse>(`/api/logs?source=${source}&limit=${limit}`),
+
   getDownloadUrl: (jobId: string) =>
     `/api/results/${encodeURIComponent(jobId)}/download`,
+
+  getPreviewImageUrl: (jobId: string, version: "original" | "processed") =>
+    `/api/results/${encodeURIComponent(jobId)}/preview?version=${version}`,
+
+  getStorageStats: () => requestJson<StorageStats>("/api/storage/stats"),
+
+  cleanupStorage: (target: "staging" | "processed" | "all_safe", actor: string) =>
+    requestJson<StorageCleanupResponse>("/api/storage/cleanup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ target, confirm: true, actor }),
+    }),
+
+  getCloudProviders: (actor = "local_user") =>
+    requestJson<CloudProviderStatus[]>(
+      `/api/cloud/providers?actor=${encodeURIComponent(actor)}`,
+    ),
+
+  getCloudQuotas: (actor = "local_user") =>
+    requestJson<CloudQuotaInfo[]>(
+      `/api/cloud/quotas?actor=${encodeURIComponent(actor)}`,
+    ),
+
+  getCloudUploads: (actor = "local_user") =>
+    requestJson<Record<string, CloudUploadHistoryEntry[]>>(
+      `/api/cloud/uploads?actor=${encodeURIComponent(actor)}`,
+    ),
+
+  browseCloudProvider: (
+    providerId: string,
+    folderId?: string,
+    search?: string,
+    actor = "local_user",
+  ) => {
+    const params = new URLSearchParams({ actor });
+    if (folderId) params.set("folder_id", folderId);
+    if (search?.trim()) params.set("search", search.trim());
+    return requestJson<CloudBrowseResult>(
+      `/api/cloud/${encodeURIComponent(providerId)}/browse?${params.toString()}`,
+    );
+  },
+
+  importCloudDocument: (providerId: string, remoteId: string, actor = "local_user") =>
+    requestJson<{ provider_id: string; document: RegisteredDocument }>(
+      `/api/cloud/${encodeURIComponent(providerId)}/import/${encodeURIComponent(remoteId)}?actor=${encodeURIComponent(actor)}`,
+      { method: "POST" },
+    ),
+
+  uploadBatchToCloud: (
+    providerId: string,
+    jobIds: string[],
+    asZip: boolean,
+    actor = "local_user",
+  ) =>
+    requestJson<CloudBatchUploadResponse>(
+      `/api/cloud/${encodeURIComponent(providerId)}/upload-batch`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ job_ids: jobIds, as_zip: asZip, actor }),
+      },
+    ),
+
+  getCloudAuthUrl: (providerId: string, email?: string, actor = "local_user") => {
+    const params = new URLSearchParams({ actor });
+    if (email?.trim()) params.set("email", email.trim());
+    return requestJson<{ provider_id: string; auth_url: string }>(
+      `/api/cloud/${encodeURIComponent(providerId)}/auth-url?${params.toString()}`,
+    );
+  },
+
+  disconnectCloudProvider: (providerId: string, actor: string) =>
+    requestJson<CloudProviderStatus>(
+      `/api/cloud/${encodeURIComponent(providerId)}/disconnect?actor=${encodeURIComponent(actor)}`,
+      { method: "POST" },
+    ),
+
+  uploadResultToCloud: (providerId: string, jobId: string, actor: string) =>
+    requestJson<CloudUploadResult>(
+      `/api/cloud/${encodeURIComponent(providerId)}/upload/${encodeURIComponent(jobId)}?actor=${encodeURIComponent(actor)}`,
+      { method: "POST" },
+    ),
+
+  getBatchStreamUrl: (batchId: string) =>
+    `/api/batches/${encodeURIComponent(batchId)}/stream`,
+
+  getBatchDownloadZipUrl: (batchId: string) =>
+    `/api/batches/${encodeURIComponent(batchId)}/download-zip`,
+
+  downloadResultsZip: async (jobIds: string[]): Promise<Blob> => {
+    const response = await fetch("/api/results/download-zip", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ job_ids: jobIds }),
+    });
+    if (!response.ok) {
+      let detail = `Error HTTP ${response.status}`;
+      try {
+        const body = (await response.json()) as { detail?: string };
+        if (body.detail) detail = body.detail;
+      } catch {
+        // ignore
+      }
+      throw new Error(detail);
+    }
+    return response.blob();
+  },
 
   getAuditExportUrl: (format: "csv" | "json", filters?: {
     actor?: string;

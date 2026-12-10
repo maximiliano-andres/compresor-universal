@@ -82,6 +82,7 @@ export interface BatchJobDetail {
   status: string;
   technique: string;
   retry_count: number;
+  warnings?: string[];
   error: string | null;
 }
 
@@ -112,6 +113,7 @@ export interface ProcessingResultItem {
   technique: string;
   downloadable: boolean;
   completed_at: string;
+  warnings?: string[];
   error: string | null;
 }
 
@@ -154,4 +156,155 @@ export interface SessionPreferences {
   actor: string;
   preserveMetadata: boolean;
   allowLossy: boolean;
+}
+
+export interface DiagnosticLogEntry {
+  timestamp?: string;
+  level?: string;
+  event?: string;
+  resultado?: string;
+  resumen?: string;
+  ubicacion?: string;
+  module_folder?: string;
+  detected_format?: string;
+  file_path?: string;
+  error?: string;
+  raw?: string;
+}
+
+export interface DiagnosticLogsResponse {
+  source: "all" | "errors";
+  log_file: string;
+  count: number;
+  entries: DiagnosticLogEntry[];
+}
+
+export interface StorageDirStat {
+  files: number;
+  bytes: number;
+}
+
+export interface StorageStats {
+  originals: StorageDirStat;
+  processed: StorageDirStat;
+  staging_temp: StorageDirStat;
+  logs: StorageDirStat;
+  total_bytes: number;
+}
+
+export interface StorageCleanupResponse {
+  target: string;
+  removed_files: number;
+  freed_bytes: number;
+  stats: StorageStats;
+}
+
+export interface CloudProviderStatus {
+  provider_id: string;
+  display_name: string;
+  auth_type: "oauth2" | "sigv4";
+  configured: boolean;
+  connected: boolean;
+  account_label: string | null;
+  target_location: string;
+  required_env_vars: string[];
+  notes: string;
+}
+
+export interface CloudQuotaInfo {
+  provider_id: string;
+  available: boolean;
+  used_bytes: number;
+  total_bytes: number;
+  free_bytes: number;
+  used_pct: number;
+}
+
+export interface CloudUploadResult {
+  provider_id: string;
+  remote_id: string;
+  remote_path: string;
+  filename: string;
+  uploaded_bytes: number;
+  sha256_local: string;
+  duration_ms: number;
+  web_url?: string | null;
+  deduplicated?: boolean;
+}
+
+export interface CloudUploadHistoryEntry {
+  provider_id: string;
+  remote_id: string;
+  remote_path: string;
+  filename: string;
+  uploaded_bytes: number;
+  sha256_local: string;
+  web_url?: string | null;
+  uploaded_at: string;
+}
+
+export interface CloudBatchUploadResponse {
+  provider_id: string;
+  mode: "files" | "zip";
+  uploaded: CloudUploadResult[];
+  errors: Array<{ job_id: string; error: string }>;
+}
+
+export interface CloudRemoteItem {
+  id: string;
+  name: string;
+  is_folder: boolean;
+  mime_type: string;
+  size_bytes: number;
+  modified_at?: string | null;
+  web_url?: string | null;
+}
+
+export interface CloudBrowseResult {
+  provider_id: string;
+  accessible: boolean;
+  folder_id?: string | null;
+  folder_name: string;
+  items: CloudRemoteItem[];
+  scope_note: string;
+  error_message?: string | null;
+}
+
+export interface AuthUserSession {
+  email: string;
+  provider_id: string;
+  verified_2fa: boolean;
+  logged_in_at: string;
+  expires_at: number;
+}
+
+export interface AuthOAuthProviderInfo {
+  provider_id: string;
+  display_name: string;
+  configured: boolean;
+  connected: boolean;
+  account_label: string | null;
+}
+
+export interface AuthMeResponse {
+  auth_enabled: boolean;
+  require_2fa: boolean;
+  smtp_configured: boolean;
+  authenticated: boolean;
+  user: AuthUserSession | null;
+  oauth_providers: AuthOAuthProviderInfo[];
+}
+
+export interface TwoFactorChallengeInfo {
+  challenge_id: string;
+  masked_email: string;
+  provider_id: string;
+  expires_in_seconds: number;
+}
+
+export interface EmailLoginResponse {
+  mode: "oauth" | "otp_required";
+  provider_id?: string;
+  auth_url?: string;
+  challenge?: TwoFactorChallengeInfo;
 }

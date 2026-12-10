@@ -2,23 +2,29 @@ import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { apiClient } from "../api/client";
 import type {
   BatchProgress,
+  CloudProviderStatus,
   RegisteredDocument,
   SessionPreferences,
 } from "../types/api";
 import {
   confidenceLabel,
   formatBytes,
+  friendlyTechniqueLabel,
+  friendlyWarningMessage,
   riskLabel,
   statusLabel,
 } from "../utils/format";
+import type { UiMode } from "../components/layout/Sidebar";
 import { Badge, toneForStatus } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { ComparisonBar } from "../components/ui/ComparisonBar";
-import { IconCompress, IconRefresh } from "../components/ui/Icons";
+import { IconCompress, IconDownload, IconRefresh } from "../components/ui/Icons";
 import { Modal } from "../components/ui/Modal";
 
 interface CompressorViewProps {
   documents: RegisteredDocument[];
+  preselectedIds?: string[];
+  uiMode: UiMode;
   preferences: SessionPreferences;
   onUpdatePreferences: (next: SessionPreferences) => void;
   onDocumentsChanged: () => Promise<void>;
@@ -28,6 +34,8 @@ interface CompressorViewProps {
 
 export function CompressorView({
   documents,
+  preselectedIds,
+  uiMode,
   preferences,
   onUpdatePreferences,
   onDocumentsChanged,
@@ -51,6 +59,19 @@ export function CompressorView({
   const [batchStartTime, setBatchStartTime] = useState<number | null>(null);
   const [elapsedSec, setElapsedSec] = useState<number>(0);
   const [batchError, setBatchError] = useState<string | null>(null);
+  const [connectedClouds, setConnectedClouds] = useState<CloudProviderStatus[]>([]);
+  const [autoCloudProvider, setAutoCloudProvider] = useState<string>("");
+  const [autoCloudStatus, setAutoCloudStatus] = useState<string | null>(null);
+  const [autoCloudLink, setAutoCloudLink] = useState<string | null>(null);
+  const autoCloudProviderRef = useRef<string>("");
+  autoCloudProviderRef.current = autoCloudProvider;
+
+  useEffect(() => {
+    void apiClient
+      .getCloudProviders(preferences.actor)
+      .then((list) => setConnectedClouds(list.filter((p) => p.connected)))
+      .catch(() => setConnectedClouds([]));
+  }, [preferences.actor]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
@@ -59,6 +80,16 @@ export function CompressorView({
     () => documents.filter((d) => d.lossless_supported),
     [documents],
   );
+
+  // Sincronizar preselección desde inicio rápido del Dashboard
+  useEffect(() => {
+    if (!preselectedIds || preselectedIds.length === 0) return;
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const id of preselectedIds) next.add(id);
+      return next;
+    });
+  }, [preselectedIds]);
 
   // Mantener selección limpia si cambia la lista de documentos
   useEffect(() => {
@@ -72,43 +103,98 @@ export function CompressorView({
     });
   }, [selectableDocs]);
 
-  // Polling real del lote asíncrono en /api/batches/{batch_id}
+  // Streaming SSE en vivo con fallback automático a polling HTTP
   useEffect(() => {
     if (!activeBatchId) return;
     let cancelled = false;
+    let pollInterval: number | null = null;
+    const terminal = new Set([
+      "completed",
+      "completed_with_errors",
+      "failed",
+      "cancelled",
+    ]);
 
-    const poll = async () => {
-      try {
-        const progress = await apiClient.getBatchProgress(activeBatchId);
-        if (cancelled) return;
-        setBatchProgress(progress);
-
-        const terminal = new Set([
-          "completed",
-          "completed_with_errors",
-          "failed",
-          "cancelled",
-        ]);
-        if (terminal.has(progress.status)) {
-          setActiveBatchId(null);
-          await onBatchCompleted();
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setBatchError(err instanceof Error ? err.message : "Error consultando el lote.");
-          setActiveBatchId(null);
+    const handleProgress = (progress: BatchProgress) => {
+      if (cancelled) return;
+      setBatchProgress(progress);
+      if (terminal.has(progress.status)) {
+        setActiveBatchId(null);
+        void onBatchCompleted();
+        const targetCloud = autoCloudProviderRef.current;
+        if (targetCloud) {
+          const downloadableIds = progress.jobs
+            .filter((j) => j.status === "completed")
+            .map((j) => j.job_id);
+          if (downloadableIds.length > 0) {
+            setAutoCloudStatus(
+              `Auto-Sync: subiendo ${downloadableIds.length} archivo(s) a ${targetCloud}...`,
+            );
+            setAutoCloudLink(null);
+            void apiClient
+              .uploadBatchToCloud(targetCloud, downloadableIds, false, preferences.actor)
+              .then((res) => {
+                const firstUrl = res.uploaded.find((u) => u.web_url)?.web_url ?? null;
+                setAutoCloudLink(firstUrl);
+                setAutoCloudStatus(
+                  `Auto-Sync completado en ${targetCloud}: ${res.uploaded.length} archivo(s) guardado(s).`,
+                );
+              })
+              .catch((err: unknown) => {
+                setAutoCloudStatus(
+                  `Auto-Sync falló (${err instanceof Error ? err.message : "error de nube"}). Tus archivos locales siguen listos.`,
+                );
+              });
+          }
         }
       }
     };
 
-    void poll();
-    const interval = window.setInterval(() => {
+    const startPollingFallback = () => {
+      if (pollInterval !== null || cancelled) return;
+      const poll = async () => {
+        try {
+          const progress = await apiClient.getBatchProgress(activeBatchId);
+          handleProgress(progress);
+        } catch (err) {
+          if (!cancelled) {
+            setBatchError(err instanceof Error ? err.message : "Error consultando el lote.");
+            setActiveBatchId(null);
+          }
+        }
+      };
       void poll();
-    }, 700);
+      pollInterval = window.setInterval(() => {
+        void poll();
+      }, 700);
+    };
+
+    let eventSource: EventSource | null = null;
+    if (typeof EventSource !== "undefined") {
+      eventSource = new EventSource(apiClient.getBatchStreamUrl(activeBatchId));
+      eventSource.onmessage = (event) => {
+        try {
+          const parsed = JSON.parse(event.data) as BatchProgress;
+          handleProgress(parsed);
+          if (terminal.has(parsed.status)) {
+            eventSource?.close();
+          }
+        } catch {
+          // ignore malformed event
+        }
+      };
+      eventSource.onerror = () => {
+        eventSource?.close();
+        startPollingFallback();
+      };
+    } else {
+      startPollingFallback();
+    }
 
     return () => {
       cancelled = true;
-      window.clearInterval(interval);
+      eventSource?.close();
+      if (pollInterval !== null) window.clearInterval(pollInterval);
     };
   }, [activeBatchId, onBatchCompleted]);
 
@@ -308,10 +394,15 @@ export function CompressorView({
         <div className="dropzone-icon">
           <IconCompress width="24" height="24" />
         </div>
-        <h2 className="dropzone-title">Arrastra y suelta documentos o carpetas aquí</h2>
+        <h2 className="dropzone-title">
+          {uiMode === "simple"
+            ? "Arrastra aquí tus PDFs, Word, Excel, fotos o carpetas"
+            : "Arrastra y suelta documentos o carpetas aquí"}
+        </h2>
         <p className="dropzone-sub">
-          Identificación real por cabeceras binarias · Procesamiento 100% local · Originales
-          intactos
+          {uiMode === "simple"
+            ? "Ideal para facturas, contratos, tareas, currículums y fotos · Tus archivos originales nunca se modifican"
+            : "Identificación real por Magic Bytes · Procesamiento 100% local · Originales intactos"}
         </p>
         <div className="dropzone-actions">
           <Button
@@ -361,6 +452,126 @@ export function CompressorView({
             <strong>Error en carga o simulación:</strong> {uploadError}
           </span>
         </div>
+      )}
+
+      {/* Selector visual de 2 perfiles claros (Ley de Hick-Hyman) */}
+      <section className="profile-picker" aria-label="Elegir modo de compresión">
+        <button
+          type="button"
+          className={`profile-card ${!preferences.allowLossy ? "selected" : ""}`}
+          onClick={() =>
+            onUpdatePreferences({ ...preferences, allowLossy: false, preserveMetadata: true })
+          }
+        >
+          <div className="profile-card-head">
+            <span>🛡️ Calidad 100% original</span>
+            <Badge tone="success">Recomendado</Badge>
+          </div>
+          <p className="profile-card-desc">
+            Para facturas, contratos, tareas, Excel y planos. Conserva nitidez exacta sin perder
+            información.
+            {uiMode === "technical" && (
+              <span className="mono" style={{ display: "block", marginTop: 4 }}>
+                Lossless estricto · preserve_metadata=true
+              </span>
+            )}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          className={`profile-card ${preferences.allowLossy ? "selected" : ""}`}
+          onClick={() => {
+            if (!preferences.allowLossy) setConfirmLossyOpen(true);
+          }}
+        >
+          <div className="profile-card-head">
+            <span>⚡ Máximo ahorro (fotos pesadas)</span>
+            <Badge tone={preferences.allowLossy ? "warning" : "neutral"}>
+              {preferences.allowLossy ? "Activo" : "Opcional"}
+            </Badge>
+          </div>
+          <p className="profile-card-desc">
+            Reduce mucho más fotos JPG y WebP para enviar por correo o WhatsApp, con ajuste visual
+            mínimo.
+            {uiMode === "technical" && (
+              <span className="mono" style={{ display: "block", marginTop: 4 }}>
+                allow_lossy=true · JPG q85 progresivo / WebP q82
+              </span>
+            )}
+          </p>
+        </button>
+      </section>
+
+      {/* Auto-Sync opcional a la nube (solo visible si el usuario tiene al menos 1 nube conectada) */}
+      {connectedClouds.length > 0 && (
+        <section
+          className="panel"
+          style={{ padding: "12px 16px", display: "grid", gap: 10 }}
+          aria-label="Sincronización automática en la nube"
+        >
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 10,
+            }}
+          >
+            <div>
+              <strong style={{ fontSize: 13 }}>
+                ☁️ Guardar automáticamente en la nube al terminar
+              </strong>
+              <p className="panel-subtitle" style={{ marginTop: 2 }}>
+                Si lo activas, los archivos validados se subirán solos a tu carpeta mensual{" "}
+                <code>Compresor Pro / AAAA-MM</code> sin duplicados.
+              </p>
+            </div>
+            <select
+              className="input"
+              style={{ minWidth: 210 }}
+              aria-label="Proveedor de subida automática"
+              value={autoCloudProvider}
+              onChange={(e) => {
+                setAutoCloudProvider(e.target.value);
+                setAutoCloudStatus(null);
+                setAutoCloudLink(null);
+              }}
+            >
+              <option value="">Solo guardar en este equipo</option>
+              {connectedClouds.map((c) => (
+                <option key={c.provider_id} value={c.provider_id}>
+                  Auto-subir a {c.display_name}
+                  {c.account_label ? ` (${c.account_label})` : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+          {autoCloudStatus && (
+            <div
+              className="alert alert-info"
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 10,
+              }}
+            >
+              <span>{autoCloudStatus}</span>
+              {autoCloudLink && (
+                <a
+                  href={autoCloudLink}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-secondary btn-sm"
+                >
+                  Abrir en la nube ↗
+                </a>
+              )}
+            </div>
+          )}
+        </section>
       )}
 
       {/* Comparativa previa de estimación (solo si hay seleccionados) */}
@@ -456,9 +667,21 @@ export function CompressorView({
                   Cancelar lote
                 </Button>
               ) : (
-                <Button variant="primary" size="sm" onClick={onGoToResults}>
-                  Ver resultados validados
-                </Button>
+                <>
+                  {batchProgress && (batchProgress.counts.completed ?? 0) > 0 && (
+                    <a
+                      className="btn btn-secondary btn-sm"
+                      href={apiClient.getBatchDownloadZipUrl(batchProgress.batch_id)}
+                      download
+                    >
+                      <IconDownload />
+                      <span>Descargar lote (.zip)</span>
+                    </a>
+                  )}
+                  <Button variant="primary" size="sm" onClick={onGoToResults}>
+                    Ver resultados validados
+                  </Button>
+                </>
               )}
             </div>
           </div>
@@ -500,7 +723,12 @@ export function CompressorView({
                           {job.technique}
                         </td>
                         <td style={{ fontSize: 12, color: "var(--color-text-muted)" }}>
-                          {job.error ?? (job.status === "completed" ? "Validado y publicado" : "—")}
+                          {job.error ??
+                            (job.warnings && job.warnings.length > 0
+                              ? job.warnings[0]
+                              : job.status === "completed"
+                                ? "Validado y publicado"
+                                : "—")}
                         </td>
                       </tr>
                     ))}
@@ -652,7 +880,9 @@ export function CompressorView({
                         <div style={{ fontWeight: 600 }}>{doc.filename}</div>
                         {doc.blockers.length > 0 && (
                           <div style={{ fontSize: 12, color: "var(--color-error)", marginTop: 2 }}>
-                            {doc.blockers[0]}
+                            {uiMode === "simple"
+                              ? friendlyWarningMessage(doc.blockers[0])
+                              : doc.blockers[0]}
                           </div>
                         )}
                       </td>
@@ -674,8 +904,14 @@ export function CompressorView({
                           ? `${formatBytes(est.saved_bytes)} (${est.reduction_pct ?? 0}%)`
                           : "—"}
                       </td>
-                      <td className="mono" style={{ fontSize: 12 }}>
-                        {est?.technique ?? "none"}
+                      <td
+                        className={uiMode === "technical" ? "mono" : undefined}
+                        style={{ fontSize: 12 }}
+                        title={est?.technique ?? "none"}
+                      >
+                        {uiMode === "simple"
+                          ? friendlyTechniqueLabel(est?.technique)
+                          : (est?.technique ?? "none")}
                       </td>
                       <td>
                         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -695,6 +931,69 @@ export function CompressorView({
           </table>
         </div>
       </section>
+
+      {/* Barra de Acción Sticky (Ley de Fitts: acción principal grande y de 1 clic) */}
+      {(selectedIds.size > 0 || (batchProgress && !activeBatchId)) && (
+        <div className="action-dock" role="region" aria-label="Barra de acción rápida">
+          {batchProgress && !activeBatchId && (batchProgress.counts.completed ?? 0) > 0 ? (
+            <>
+              <div className="action-dock-meta">
+                <span className="action-dock-title">
+                  Lote validado: {batchProgress.counts.completed} archivo(s) listos
+                </span>
+                <span className="action-dock-sub">
+                  Incluye manifiesto SHA-256 de integridad dentro del archivo ZIP.
+                </span>
+              </div>
+              <div className="toolbar">
+                <a
+                  className="btn btn-primary btn-lg"
+                  href={apiClient.getBatchDownloadZipUrl(batchProgress.batch_id)}
+                  download
+                >
+                  <IconDownload />
+                  <span>Descargar lote validado (.zip)</span>
+                </a>
+                <Button variant="secondary" onClick={onGoToResults}>
+                  Ver tabla de resultados
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="action-dock-meta">
+                <span className="action-dock-title">
+                  {selectedIds.size} documento(s) listo(s) ·{" "}
+                  <span className="mono">{formatBytes(selectionSummary.totalOrig)}</span>
+                </span>
+                <span className="action-dock-sub">
+                  Modo {preferences.allowLossy ? "Lossy autorizado" : "Lossless estricto"} ·
+                  Originales protegidos
+                </span>
+              </div>
+              <div className="toolbar">
+                <Button
+                  variant="secondary"
+                  disabled={simulatingBulk || Boolean(activeBatchId)}
+                  onClick={() => void handleSimulateSelected()}
+                >
+                  <IconRefresh />
+                  <span>{simulatingBulk ? "Simulando..." : "Simular ahorro (Modo 2)"}</span>
+                </Button>
+                <Button
+                  variant="primary"
+                  className="btn-lg"
+                  disabled={Boolean(activeBatchId)}
+                  onClick={() => void handleStartCompression()}
+                >
+                  <IconCompress />
+                  <span>Optimizar y Validar ({selectedIds.size})</span>
+                </Button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
 
       {/* Modal de prevención de errores para Lossy */}
       <Modal

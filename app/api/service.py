@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -10,12 +11,15 @@ from uuid import uuid4
 from sqlalchemy import select
 
 from app.audit.engine import AuditEngine
+from app.auth.service import AuthService
+from app.core import json_fast
 from app.core.config import Settings
 from app.core.enums import AuditAction, BatchStatus, JobStatus
 from app.core.models import CompressionEstimate, FileAnalysis
 from app.integrity.pipeline import DocumentPipeline
 from app.metrics.engine import MetricsEngine
 from app.queue.manager import ProcessingQueue
+from app.storage.cloud.manager import CloudStorageManager
 from app.storage.database import DatabaseManager
 from app.storage.manager import StorageManager
 from app.storage.orm import (
@@ -43,6 +47,8 @@ class CompressorService:
         self.pipeline = DocumentPipeline(settings, storage=self.storage)
         self.metrics = MetricsEngine(self.db)
         self.audit = AuditEngine(self.db)
+        self.auth = AuthService(settings, audit=self.audit)
+        self.cloud = CloudStorageManager(settings, audit=self.audit)
         self.queue = ProcessingQueue(
             settings,
             self.db,
@@ -249,10 +255,13 @@ class CompressorService:
                 db_job.finished_at = finished_at
                 db_job.error_message = outcome.error
 
-                val_report = (
+                val_report: dict[str, Any] = (
                     outcome.validation.model_dump(mode="json")
                     if outcome.validation is not None
                     else {"status": outcome.status}
+                )
+                val_report["warnings"] = (
+                    list(outcome.compression.warnings) if outcome.compression is not None else []
                 )
                 session.add(
                     ProcessingResultORM(
@@ -417,6 +426,11 @@ class CompressorService:
             )
             results: list[dict[str, Any]] = []
             for res, job, doc in rows:
+                raw_warnings = (
+                    res.validation_report_json.get("warnings", [])
+                    if isinstance(res.validation_report_json, dict)
+                    else []
+                )
                 results.append(
                     {
                         "job_id": job.id,
@@ -434,6 +448,7 @@ class CompressorService:
                         "technique": job.technique,
                         "downloadable": bool(res.output_path and Path(res.output_path).is_file()),
                         "completed_at": res.completed_at.isoformat(),
+                        "warnings": list(raw_warnings),
                         "error": job.error_message,
                     }
                 )
@@ -455,6 +470,201 @@ class CompressorService:
             if not candidate.is_relative_to(self.storage.processed_dir) or not candidate.is_file():
                 return None
             return candidate
+
+    def get_batch_downloadable_job_ids(self, batch_id: str) -> list[str]:
+        """Devuelve los ``job_id`` validados y descargables pertenecientes a un lote."""
+        with self.db.session_scope() as session:
+            rows = (
+                session.execute(
+                    select(JobORM.id, ProcessingResultORM.output_path)
+                    .join(ProcessingResultORM, ProcessingResultORM.job_id == JobORM.id)
+                    .where(
+                        JobORM.batch_id == batch_id,
+                        ProcessingResultORM.validation_passed.is_(True),
+                        ProcessingResultORM.output_path.is_not(None),
+                    )
+                )
+                .all()
+            )
+            return [job_id for job_id, out_path in rows if out_path and Path(out_path).is_file()]
+
+    def create_results_zip(self, job_ids: list[str], *, target_zip: Path) -> int:
+        """Empaqueta resultados validados en un ZIP junto con ``manifest_integridad.json``.
+
+        Devuelve la cantidad de documentos incluidos. Solo incluye archivos aprobados
+        dentro de ``processed_dir``.
+        """
+        manifest_items: list[dict[str, Any]] = []
+        used_names: set[str] = set()
+
+        with self.db.session_scope() as session:
+            rows = (
+                session.execute(
+                    select(ProcessingResultORM, JobORM, DocumentORM)
+                    .join(JobORM, ProcessingResultORM.job_id == JobORM.id)
+                    .join(DocumentORM, JobORM.document_id == DocumentORM.id)
+                    .where(
+                        JobORM.id.in_(job_ids),
+                        ProcessingResultORM.validation_passed.is_(True),
+                        ProcessingResultORM.output_path.is_not(None),
+                    )
+                )
+                .all()
+            )
+
+            with zipfile.ZipFile(
+                target_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6
+            ) as zf:
+                for res, job, doc in rows:
+                    if not res.output_path:
+                        continue
+                    candidate = Path(res.output_path).resolve()
+                    if (
+                        not candidate.is_relative_to(self.storage.processed_dir)
+                        or not candidate.is_file()
+                    ):
+                        continue
+
+                    arc_name = candidate.name
+                    if arc_name in used_names:
+                        arc_name = f"{candidate.stem}_{job.id[:6]}{candidate.suffix}"
+                    used_names.add(arc_name)
+
+                    zf.write(candidate, arcname=arc_name)
+                    manifest_items.append(
+                        {
+                            "archive_entry": arc_name,
+                            "job_id": job.id,
+                            "original_filename": doc.filename,
+                            "detected_format": doc.detected_format,
+                            "original_size": doc.original_size,
+                            "final_size": res.final_size,
+                            "saved_bytes": res.saved_bytes,
+                            "reduction_pct": res.reduction_pct,
+                            "sha256_original": doc.sha256_original,
+                            "sha256_output": res.sha256_output,
+                            "technique": job.technique,
+                            "validation_passed": res.validation_passed,
+                        }
+                    )
+
+                if manifest_items:
+                    manifest_payload = {
+                        "generated_at_utc": datetime.now(UTC).isoformat(),
+                        "total_files": len(manifest_items),
+                        "total_original_bytes": sum(i["original_size"] for i in manifest_items),
+                        "total_final_bytes": sum(i["final_size"] for i in manifest_items),
+                        "total_saved_bytes": sum(i["saved_bytes"] for i in manifest_items),
+                        "files": manifest_items,
+                    }
+                    zf.writestr(
+                        "manifest_integridad.json",
+                        json_fast.dumps_bytes(manifest_payload, indent=True),
+                    )
+
+        return len(manifest_items)
+
+    def get_preview_image_path(self, job_id: str, *, version: str) -> tuple[Path, str] | None:
+        """Devuelve ruta y MIME para vista previa Antes/Después de imágenes validadas."""
+        previewable = {
+            "png": "image/png",
+            "jpeg": "image/jpeg",
+            "webp": "image/webp",
+            "gif": "image/gif",
+        }
+        with self.db.session_scope() as session:
+            row = session.execute(
+                select(ProcessingResultORM, JobORM, DocumentORM)
+                .join(JobORM, ProcessingResultORM.job_id == JobORM.id)
+                .join(DocumentORM, JobORM.document_id == DocumentORM.id)
+                .where(JobORM.id == job_id)
+            ).first()
+            if row is None:
+                return None
+            res, _job, doc = row
+            mime = previewable.get(doc.detected_format)
+            if mime is None:
+                return None
+
+            if version == "original":
+                candidate = Path(doc.original_path).resolve()
+                if (
+                    not candidate.is_relative_to(self.storage.originals_dir)
+                    or not candidate.is_file()
+                ):
+                    return None
+                return candidate, mime
+
+            if not res.output_path or not res.validation_passed:
+                return None
+            candidate = Path(res.output_path).resolve()
+            if (
+                not candidate.is_relative_to(self.storage.processed_dir)
+                or not candidate.is_file()
+            ):
+                return None
+            return candidate, mime
+
+    def get_storage_stats(self) -> dict[str, Any]:
+        """Calcula el espacio ocupado y conteo de archivos en cada carpeta de almacenamiento."""
+        def _dir_stats(directory: Path) -> dict[str, int]:
+            if not directory.is_dir():
+                return {"files": 0, "bytes": 0}
+            files = 0
+            total_bytes = 0
+            for entry in directory.rglob("*"):
+                if entry.is_file():
+                    files += 1
+                    total_bytes += entry.stat().st_size
+            return {"files": files, "bytes": total_bytes}
+
+        originals = _dir_stats(self.storage.originals_dir)
+        processed = _dir_stats(self.storage.processed_dir)
+        staging = _dir_stats(self.storage.staging_dir)
+        logs = _dir_stats(self.storage.logs_dir)
+        return {
+            "originals": originals,
+            "processed": processed,
+            "staging_temp": staging,
+            "logs": logs,
+            "total_bytes": (
+                originals["bytes"] + processed["bytes"] + staging["bytes"] + logs["bytes"]
+            ),
+        }
+
+    def cleanup_storage(self, *, target: str, actor: str = "local_user") -> dict[str, Any]:
+        """Limpieza manual explícita y auditada de temporales o archivos procesados."""
+        removed_files = 0
+        freed_bytes = 0
+
+        if target in {"staging", "all_safe"}:
+            removed_files += self.storage.cleanup_orphaned_staging()
+            for entry in list(self.storage.staging_dir.iterdir()):
+                if entry.is_file():
+                    freed_bytes += entry.stat().st_size
+                    entry.unlink(missing_ok=True)
+                    removed_files += 1
+
+        if target in {"processed", "all_safe"}:
+            for entry in list(self.storage.processed_dir.rglob("*")):
+                if entry.is_file():
+                    freed_bytes += entry.stat().st_size
+                    entry.unlink(missing_ok=True)
+                    removed_files += 1
+
+        self.audit.log(
+            action=AuditAction.SKIP,
+            outcome="cleaned",
+            actor=actor,
+            technique=f"manual_cleanup_{target}",
+            metadata={"target": target, "removed_files": removed_files, "freed_bytes": freed_bytes},
+        )
+        return {
+            "target": target,
+            "removed_files": removed_files,
+            "freed_bytes": freed_bytes,
+            "stats": self.get_storage_stats(),
+        }
 
     def _get_document_path(self, document_id: str) -> Path:
         with self.db.session_scope() as session:

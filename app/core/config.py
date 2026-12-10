@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     processed_dir: Path | None = None
     db_dir: Path | None = None
     reports_dir: Path | None = None
+    logs_dir: Path | None = None
 
     # Base de datos (SQLite local por defecto; compatible con PostgreSQL)
     database_url: str | None = None
@@ -56,11 +57,56 @@ class Settings(BaseSettings):
     max_workers: int = Field(default_factory=_default_max_workers, ge=1, le=64)
     max_ram_per_worker_mb: int = Field(default=512, ge=64)
     job_timeout_seconds: int = Field(default=300, ge=5)
+    upload_rate_limit_per_minute: int = Field(default=120, ge=1)
 
     # Políticas de compresión por defecto
     allow_lossy_by_default: bool = Field(default=False)
     preserve_metadata_by_default: bool = Field(default=True)
     delete_originals_automatically: bool = Field(default=False)
+
+    # Conectores opcionales de almacenamiento en la nube (deshabilitados por defecto)
+    cloud_timeout_seconds: float = Field(default=60.0, ge=5.0, le=600.0)
+    cloud_max_retries: int = Field(default=2, ge=0, le=5)
+    cloud_chunk_size_bytes: int = Field(default=5 * 1024 * 1024, ge=262_144)
+
+    # Google Drive OAuth 2.0 (scope mínimo: drive.file)
+    gdrive_client_id: str | None = None
+    gdrive_client_secret: str | None = None
+    gdrive_redirect_uri: str = "http://127.0.0.1:8000/api/cloud/gdrive/callback"
+    gdrive_folder_name: str = "Compresor Pro"
+    gdrive_read_all_files: bool = True
+
+    # Microsoft OneDrive / Graph API OAuth 2.0 (AppFolder + lectura opcional de todo OneDrive)
+    onedrive_client_id: str | None = None
+    onedrive_client_secret: str | None = None
+    onedrive_tenant_id: str = "common"
+    onedrive_redirect_uri: str = "http://127.0.0.1:8000/api/cloud/onedrive/callback"
+    onedrive_folder_name: str = "Compresor Pro"
+    onedrive_read_all_files: bool = True
+
+    # Almacenamiento S3 compatible (AWS S3 / MinIO / Cloudflare R2)
+    s3_endpoint_url: str | None = None
+    s3_region: str = "us-east-1"
+    s3_bucket: str | None = None
+    s3_access_key_id: str | None = None
+    s3_secret_access_key: str | None = None
+    s3_prefix: str = "compresor-pro/processed"
+
+    # Autenticación obligatoria por correo (Google / Outlook), 2FA y envío automático SMTP
+    auth_enabled: bool = False
+    auth_require_2fa: bool = True
+    auth_session_secret: str | None = None
+    auth_session_ttl_hours: int = Field(default=720, ge=720, le=8760)
+    auth_otp_ttl_seconds: int = Field(default=300, ge=60, le=1800)
+    auth_otp_max_attempts: int = Field(default=5, ge=3, le=10)
+    smtp_host: str | None = None
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_from_email: str | None = None
+    smtp_use_tls: bool = True
+    smtp_use_ssl: bool = False
+    smtp_timeout_seconds: float = Field(default=15.0, ge=3.0, le=60.0)
 
     @field_validator("delete_originals_automatically")
     @classmethod
@@ -100,6 +146,10 @@ class Settings(BaseSettings):
     @property
     def resolved_reports_dir(self) -> Path:
         return (self.reports_dir or (self.data_dir / "reports")).resolve()
+
+    @property
+    def resolved_logs_dir(self) -> Path:
+        return (self.logs_dir or (self.data_dir / "logs")).resolve()
 
     @property
     def resolved_database_url(self) -> str:

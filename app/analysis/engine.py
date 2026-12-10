@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import zipfile
 from collections import Counter
@@ -10,8 +9,10 @@ from pathlib import Path
 from typing import Any
 
 from app.analysis.entropy import compute_sampled_entropy
+from app.core import json_fast
 from app.core.config import Settings
 from app.core.enums import RiskLevel, SupportStatus
+from app.core.logging import get_logger
 from app.core.models import DetectedFile, FileAnalysis
 from app.detection.signatures import FORMAT_CATALOG
 from app.storage.manager import StorageManager
@@ -21,6 +22,8 @@ _PDF_STREAM_RE = re.compile(rb"\bstream\r?\n")
 _PDF_FLATE_RE = re.compile(rb"/FlateDecode\b")
 _PDF_IMAGE_RE = re.compile(rb"/Subtype\s*/Image\b")
 _PDF_METADATA_RE = re.compile(rb"/Metadata\b")
+
+logger = get_logger(__name__)
 
 _TECHNIQUE_BY_FORMAT: dict[str, str] = {
     "pdf": "pdf_lossless_optimization",
@@ -146,6 +149,28 @@ class FileAnalysisEngine:
             _TECHNIQUE_BY_FORMAT.get(detected.detected_format) if lossless_possible else None
         )
 
+        if blockers:
+            logger.warning(
+                "analysis_blocked",
+                module_folder="app/analysis",
+                file_path=str(detected.path),
+                parent_dir=str(detected.path.parent),
+                detected_format=detected.detected_format,
+                support_status=str(spec.support_status),
+                blockers=blockers,
+            )
+        else:
+            logger.info(
+                "analysis_completed",
+                module_folder="app/analysis",
+                file_path=str(detected.path),
+                parent_dir=str(detected.path.parent),
+                detected_format=detected.detected_format,
+                entropy_score=entropy,
+                already_compressed=already_compressed,
+                recommended_technique=recommended_technique,
+            )
+
         return FileAnalysis(
             detected_file=detected,
             sha256_original=sha256,
@@ -258,13 +283,11 @@ class FileAnalysisEngine:
         summary: dict[str, Any] = {"sampled_bytes": len(raw)}
         if fmt == "json" and file_size <= 512 * 1024:
             try:
-                parsed = json.loads(raw.decode("utf-8-sig"))
-                minified_len = len(
-                    json.dumps(parsed, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-                )
+                parsed = json_fast.loads(raw)
+                minified_len = len(json_fast.dumps_bytes(parsed))
                 summary["exact_minified_bytes"] = minified_len
                 summary["whitespace_overhead_bytes"] = max(0, file_size - minified_len)
-            except (json.JSONDecodeError, UnicodeDecodeError):
+            except (json_fast.JSONDecodeError, ValueError):
                 summary["json_parse_error"] = True
         elif fmt in {"xml", "svg"} and file_size <= 512 * 1024:
             try:
