@@ -94,7 +94,23 @@ export function CloudBrowserSection({
   const [searchInput, setSearchInput] = useState("");
   const [activeSearch, setActiveSearch] = useState("");
   const [filterKind, setFilterKind] = useState<FilterKind>("all");
-  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+  const [viewMode, setViewMode] = useState<"grid" | "list">(() => {
+    try {
+      const saved = window.localStorage.getItem("compresor_cloud_view_mode_v1");
+      return saved === "list" ? "list" : "grid";
+    } catch {
+      return "grid";
+    }
+  });
+
+  const handleChangeViewMode = (mode: "grid" | "list") => {
+    setViewMode(mode);
+    try {
+      window.localStorage.setItem("compresor_cloud_view_mode_v1", mode);
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const [data, setData] = useState<CloudBrowseResult | null>(null);
   const [providerStatus, setProviderStatus] = useState<CloudProviderStatus | null>(null);
@@ -428,14 +444,14 @@ export function CloudBrowserSection({
               <button
                 type="button"
                 className={`cloud-seg-btn ${viewMode === "grid" ? "active" : ""}`}
-                onClick={() => setViewMode("grid")}
+                onClick={() => handleChangeViewMode("grid")}
               >
                 Tarjetas
               </button>
               <button
                 type="button"
                 className={`cloud-seg-btn ${viewMode === "list" ? "active" : ""}`}
-                onClick={() => setViewMode("list")}
+                onClick={() => handleChangeViewMode("list")}
               >
                 Lista
               </button>

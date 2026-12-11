@@ -10,6 +10,7 @@ interface TopbarProps {
   mfaEnabled?: boolean;
   mfaBackupRemaining?: number;
   onGoToSecurity?: () => void;
+  onOpenHelp?: () => void;
   userEmail?: string | null;
   onLogout?: () => void;
   onOpenMobileMenu: () => void;
@@ -85,6 +86,7 @@ export function Topbar({
   mfaEnabled = false,
   mfaBackupRemaining = 0,
   onGoToSecurity,
+  onOpenHelp,
   userEmail,
   onLogout,
   onOpenMobileMenu,
@@ -154,6 +156,18 @@ export function Topbar({
           <Badge tone="error">
             <span>Sin conexión</span>
           </Badge>
+        )}
+
+        {onOpenHelp && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={onOpenHelp}
+            aria-label="Abrir guía rápida de uso en 3 pasos"
+            title="Guía rápida en 3 pasos y atajos de teclado"
+          >
+            <span>? Ayuda</span>
+          </button>
         )}
 
         {userEmail && (

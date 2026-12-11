@@ -77,3 +77,42 @@ def test_auth_endpoints_enforce_ip_rate_limiting(tmp_path: Path) -> None:
         for _ in range(22)
     ]
     assert 429 in verify_statuses, f"No se activó 429 en /api/auth/2fa/verify: {verify_statuses}"
+
+
+def test_upload_batch_limits_count_and_size_enforce_friendly_alerts(tmp_path: Path) -> None:
+    """Verifica /api/limits y alertas 400/413 al superar límite de archivos o peso total de lote."""
+    default_app = create_app(Settings(data_dir=tmp_path / "def", auth_enabled=False))
+    default_client = TestClient(default_app)
+    lim = default_client.get("/api/limits")
+    assert lim.status_code == 200
+    assert lim.json()["max_files_per_upload"] == 100
+    assert lim.json()["max_batch_upload_mb"] == 1024
+
+    strict_app = create_app(
+        Settings(
+            data_dir=tmp_path / "strict",
+            auth_enabled=False,
+            max_files_per_upload=2,
+            max_batch_upload_mb=1,
+        )
+    )
+    client = TestClient(strict_app)
+
+    # 1. Exceso de cantidad de archivos (3 > 2) -> HTTP 400
+    too_many = [
+        ("files", (f"f{i}.json", b'{"ok": true}', "application/json")) for i in range(3)
+    ]
+    r_count = client.post("/api/files/upload", files=too_many)
+    assert r_count.status_code == 400
+    assert "Límite óptimo superado" in r_count.json()["detail"]
+
+    # 2. Exceso de peso total del lote (> 1 MB entre 2 archivos) -> HTTP 413
+    chunk_600k = b"a" * (600 * 1024)
+    too_heavy = [
+        ("files", ("a.txt", chunk_600k, "text/plain")),
+        ("files", ("b.txt", chunk_600k, "text/plain")),
+    ]
+    r_size = client.post("/api/files/upload", files=too_heavy)
+    assert r_size.status_code == 413
+    assert "Límite óptimo superado" in r_size.json()["detail"]
+

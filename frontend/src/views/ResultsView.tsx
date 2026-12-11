@@ -118,6 +118,7 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
   );
   const [downloadingZip, setDownloadingZip] = useState(false);
   const [clearingIds, setClearingIds] = useState<Set<string>>(new Set());
+  const [confirmClearTarget, setConfirmClearTarget] = useState<string[] | null>(null);
   const [zipError, setZipError] = useState<string | null>(null);
   const [cleanupNotice, setCleanupNotice] = useState<string | null>(null);
   const [connectedClouds, setConnectedClouds] = useState<CloudProviderStatus[]>([]);
@@ -366,6 +367,7 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
     const eligible = jobIds.filter((id) => isEligibleForCleanup(id));
     if (eligible.length === 0) return;
 
+    setConfirmClearTarget(null);
     setZipError(null);
     setCleanupNotice(null);
     setClearingIds((prev) => {
@@ -505,7 +507,7 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
                 type="button"
                 className="btn-clean-record"
                 disabled={clearingIds.size > 0}
-                onClick={() => void handleClearResults(cleanableJobIds)}
+                onClick={() => setConfirmClearTarget(cleanableJobIds)}
                 title="Elimina del listado los archivos que ya fueron descargados o guardados en la nube"
               >
                 <TrashIcon />
@@ -539,7 +541,7 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
               type="button"
               className="btn-clean-record"
               disabled={clearingIds.size > 0}
-              onClick={() => void handleClearResults(cleanableJobIds)}
+              onClick={() => setConfirmClearTarget(cleanableJobIds)}
             >
               <TrashIcon />
               <span>
@@ -548,6 +550,43 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
                   : `Limpiar registro (${cleanableJobIds.length})`}
               </span>
             </button>
+          </div>
+        )}
+
+        {confirmClearTarget && confirmClearTarget.length > 0 && (
+          <div style={{ padding: "12px 20px 0" }}>
+            <div
+              className="alert alert-warning"
+              role="alert"
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 10,
+              }}
+            >
+              <span>
+                <strong>Confirmar limpieza:</strong> se quitarán{" "}
+                <strong>{confirmClearTarget.length} registro(s)</strong> ya entregados del listado y
+                su copia procesada temporal. Tus archivos originales y la auditoría ISO permanecen
+                intactos.
+              </span>
+              <div className="toolbar" style={{ gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn-clean-record"
+                  disabled={clearingIds.size > 0}
+                  onClick={() => void handleClearResults(confirmClearTarget)}
+                >
+                  <TrashIcon />
+                  <span>Sí, limpiar ahora</span>
+                </button>
+                <Button variant="ghost" size="sm" onClick={() => setConfirmClearTarget(null)}>
+                  Cancelar
+                </Button>
+              </div>
+            </div>
           </div>
         )}
 
@@ -771,7 +810,7 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
                               type="button"
                               className="btn-clean-record"
                               disabled={isClearing}
-                              onClick={() => void handleClearResults([item.job_id])}
+                              onClick={() => setConfirmClearTarget([item.job_id])}
                               title="Limpiar este registro ya entregado"
                             >
                               <TrashIcon />

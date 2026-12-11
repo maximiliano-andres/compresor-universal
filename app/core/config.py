@@ -47,6 +47,8 @@ class Settings(BaseSettings):
 
     # Límites de seguridad y recursos
     max_file_size_mb: int = Field(default=2048, ge=1)
+    max_files_per_upload: int = Field(default=100, ge=1, le=1000)
+    max_batch_upload_mb: int = Field(default=1024, ge=1)
     max_archive_depth: int = Field(default=5, ge=1, le=20)
     max_compression_ratio: float = Field(default=100.0, ge=2.0)
     max_uncompressed_archive_mb: int = Field(default=4096, ge=1)
@@ -161,6 +163,10 @@ class Settings(BaseSettings):
     @property
     def max_file_size_bytes(self) -> int:
         return self.max_file_size_mb * 1024 * 1024
+
+    @property
+    def max_batch_upload_bytes(self) -> int:
+        return self.max_batch_upload_mb * 1024 * 1024
 
     @property
     def max_uncompressed_archive_bytes(self) -> int:

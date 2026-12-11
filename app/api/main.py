@@ -225,6 +225,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def health() -> dict[str, str]:
         return {"status": "ok", "app": cfg.app_name}
 
+    @api.get("/api/limits")
+    def get_limits() -> dict[str, int]:
+        return {
+            "max_files_per_upload": cfg.max_files_per_upload,
+            "max_batch_upload_mb": cfg.max_batch_upload_mb,
+            "max_batch_upload_bytes": cfg.max_batch_upload_bytes,
+            "max_file_size_mb": cfg.max_file_size_mb,
+        }
+
     @api.get("/api/logs")
     def read_logs(
         source: str = Query(default="all", pattern="^(all|errors)$"),
@@ -300,8 +309,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=429,
                 detail="Límite de cargas por minuto excedido. Intenta nuevamente en breve.",
             )
+        if len(files) > cfg.max_files_per_upload:
+            logger.warning(
+                "api_upload_batch_count_exceeded",
+                module_folder="app/api",
+                received_files=len(files),
+                max_files_per_upload=cfg.max_files_per_upload,
+            )
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Límite óptimo superado: seleccionaste {len(files)} archivos y el máximo "
+                    f"recomendado por lote es de {cfg.max_files_per_upload} archivos "
+                    f"(o {cfg.max_batch_upload_mb} MB en total). "
+                    "Divide el envío en lotes más pequeños."
+                ),
+            )
+
         registered: list[dict[str, Any]] = []
         errors: list[dict[str, str]] = []
+        batch_total_bytes = 0
 
         for upload in files:
             safe_name = Path(upload.filename or f"archivo_{uuid4().hex[:8]}").name
@@ -315,12 +342,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 with dest.open("wb") as handle:
                     while chunk := await upload.read(cfg.streaming_chunk_bytes):
                         total_written += len(chunk)
+                        batch_total_bytes += len(chunk)
                         if total_written > cfg.max_file_size_bytes:
                             dest.unlink(missing_ok=True)
                             raise HTTPException(
                                 status_code=413,
                                 detail=f"Archivo {safe_name} supera el límite de "
                                 f"{cfg.max_file_size_mb} MB.",
+                            )
+                        if batch_total_bytes > cfg.max_batch_upload_bytes:
+                            dest.unlink(missing_ok=True)
+                            logger.warning(
+                                "api_upload_batch_size_exceeded",
+                                module_folder="app/api",
+                                batch_total_bytes=batch_total_bytes,
+                                max_batch_upload_mb=cfg.max_batch_upload_mb,
+                            )
+                            raise HTTPException(
+                                status_code=413,
+                                detail=(
+                                    f"Límite óptimo superado: el lote supera el máximo de "
+                                    f"{cfg.max_batch_upload_mb} MB (1 GB) por carga para evitar "
+                                    "saturar el equipo. Divide los archivos en lotes más pequeños."
+                                ),
                             )
                         handle.write(chunk)
                 registered.append(await asyncio.to_thread(service.register_file, dest, actor=actor))

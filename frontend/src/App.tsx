@@ -90,11 +90,34 @@ export function App() {
   const [url2FAChallenge, setUrl2FAChallenge] = useState<TwoFactorChallengeInfo | null>(null);
   const [urlAuthError, setUrlAuthError] = useState<string | null>(null);
 
-  const [preferences, setPreferences] = useState<SessionPreferences>({
-    actor: "local_user",
-    preserveMetadata: true,
-    allowLossy: false,
+  const [preferences, setPreferences] = useState<SessionPreferences>(() => {
+    let savedPreserveMeta = true;
+    try {
+      const raw = window.localStorage.getItem("compresor_preserve_metadata_v1");
+      if (raw === "false") savedPreserveMeta = false;
+    } catch {
+      // ignore storage errors
+    }
+    return {
+      actor: "local_user",
+      preserveMetadata: savedPreserveMeta,
+      allowLossy: false,
+    };
   });
+  const [helpModalOpen, setHelpModalOpen] = useState(false);
+  const [globalAlert, setGlobalAlert] = useState<string | null>(null);
+
+  const handleUpdatePreferences = useCallback((next: SessionPreferences) => {
+    setPreferences(next);
+    try {
+      window.localStorage.setItem(
+        "compresor_preserve_metadata_v1",
+        String(next.preserveMetadata),
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   const refreshAuth = useCallback(async () => {
     try {
@@ -310,6 +333,17 @@ export function App() {
     async (fileList: FileList) => {
       const files = Array.from(fileList);
       if (files.length === 0) return;
+      const totalBytes = files.reduce((acc, f) => acc + f.size, 0);
+      if (files.length > 100 || totalBytes > 1024 * 1024 * 1024) {
+        setGlobalAlert(
+          `Límite óptimo superado: seleccionaste ${files.length} archivo(s). ` +
+            "El máximo recomendado por lote es de 100 archivos o 1 GB en total para mantener el equipo fluido. " +
+            "Divide el envío en lotes más pequeños desde el Compresor.",
+        );
+        setActiveRoute("compressor");
+        return;
+      }
+      setGlobalAlert(null);
       const res = await apiClient.uploadFiles(files, preferences.actor);
       const selectable = res.registered
         .filter((d) => d.lossless_supported)
@@ -394,12 +428,31 @@ export function App() {
           mfaEnabled={Boolean(mfaStatus?.enabled)}
           mfaBackupRemaining={mfaStatus?.backup_codes_remaining ?? 0}
           onGoToSecurity={handleOpen2FAModal}
+          onOpenHelp={() => setHelpModalOpen(true)}
           userEmail={authInfo?.user?.email ?? null}
           onLogout={authInfo?.authenticated ? () => void handleLogout() : undefined}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
         />
 
         <main id="main-content" tabIndex={-1} className="main-content">
+          {globalAlert && (
+            <div
+              className="alert alert-warning"
+              role="alert"
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 12,
+                marginBottom: 14,
+              }}
+            >
+              <span>{globalAlert}</span>
+              <Button variant="ghost" size="sm" onClick={() => setGlobalAlert(null)}>
+                Entendido
+              </Button>
+            </div>
+          )}
           <Suspense
             fallback={
               <div className="surface-card" style={{ padding: 24, textAlign: "center" }}>
@@ -426,7 +479,7 @@ export function App() {
                 preselectedIds={preselectedIds}
                 uiMode={uiMode}
                 preferences={preferences}
-                onUpdatePreferences={setPreferences}
+                onUpdatePreferences={handleUpdatePreferences}
                 onDocumentsChanged={async () => {
                   await Promise.all([refreshDocuments(), refreshDashboard()]);
                 }}
@@ -466,12 +519,62 @@ export function App() {
                 preferences={preferences}
                 authenticatedEmail={authInfo?.user?.email ?? null}
                 smtpConfigured={authInfo?.smtp_configured ?? false}
-                onUpdatePreferences={setPreferences}
+                onUpdatePreferences={handleUpdatePreferences}
               />
             )}
           </Suspense>
         </main>
       </div>
+
+      {/* Modal de Ayuda rápida en 3 pasos (ISO 9241-110 Idoneidad para el aprendizaje) */}
+      <Modal
+        open={helpModalOpen}
+        title="Guía rápida de uso (3 pasos)"
+        onClose={() => setHelpModalOpen(false)}
+        footer={
+          <div className="toolbar" style={{ justifyContent: "space-between", width: "100%" }}>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setHelpModalOpen(false);
+                handleNavigate("docs");
+              }}
+            >
+              Ver documentación y logs
+            </Button>
+            <Button variant="primary" onClick={() => setHelpModalOpen(false)}>
+              Entendido
+            </Button>
+          </div>
+        }
+      >
+        <div style={{ display: "grid", gap: 12, fontSize: 13.5, color: "#334155" }}>
+          <div className="surface-card" style={{ padding: 12 }}>
+            <strong>1. Carga tus documentos (hasta 100 archivos o 1 GB por lote)</strong>
+            <p style={{ margin: "4px 0 0", color: "#475569" }}>
+              Arrastra archivos o carpetas al Compresor, o impórtalos desde <strong>Mi Nube</strong>.
+              Tus originales nunca se modifican ni se borran.
+            </p>
+          </div>
+          <div className="surface-card" style={{ padding: 12 }}>
+            <strong>2. Elige perfil y comprime en 1 clic</strong>
+            <p style={{ margin: "4px 0 0", color: "#475569" }}>
+              Usa <strong>Calidad 100% original</strong> (recomendado) para PDFs, Word, Excel y planos,
+              o <strong>Máximo ahorro</strong> para fotos pesadas.
+            </p>
+          </div>
+          <div className="surface-card" style={{ padding: 12 }}>
+            <strong>3. Descarga, respalda en tu nube y limpia el registro</strong>
+            <p style={{ margin: "4px 0 0", color: "#475569" }}>
+              Al terminar se abrirá la ventana de acciones directas (descarga individual, ZIP o Drive/OneDrive).
+              El botón <strong>Limpiar registro</strong> solo aparece tras entregar tus archivos y nunca borra la auditoría.
+            </p>
+          </div>
+          <p style={{ margin: 0, fontSize: 12, color: "#64748b" }}>
+            Atajos: presiona <code>Esc</code> para cerrar ventanas emergentes y usa <strong>Modo Simple / Técnico</strong> en el menú lateral según tu nivel de detalle preferido.
+          </p>
+        </div>
+      </Modal>
 
       {/* Modal limpio de Verificación en 2 pasos (sin sacar al usuario del Modo Simple) */}
       <Modal

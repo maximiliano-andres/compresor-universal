@@ -37,6 +37,16 @@ interface CompressorViewProps {
   onGoToResults: () => void;
 }
 
+const MAX_FILES_PER_UPLOAD = 100;
+const MAX_BATCH_UPLOAD_BYTES = 1024 * 1024 * 1024; // 1 GB
+
+interface UploadLimitOverflow {
+  totalCount: number;
+  totalBytes: number;
+  allowedFiles: File[];
+  allowedBytes: number;
+}
+
 export function CompressorView({
   documents,
   preselectedIds,
@@ -51,6 +61,7 @@ export function CompressorView({
   const [uploading, setUploading] = useState(false);
   const [uploadFeedback, setUploadFeedback] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [limitOverflow, setLimitOverflow] = useState<UploadLimitOverflow | null>(null);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [simulatingId, setSimulatingId] = useState<string | null>(null);
@@ -243,9 +254,9 @@ export function CompressorView({
     return () => window.clearInterval(timer);
   }, [activeBatchId, batchStartTime]);
 
-  const handleFilesSelected = async (fileList: FileList | null) => {
-    if (!fileList || fileList.length === 0) return;
-    const files = Array.from(fileList);
+  const uploadValidatedBatch = async (files: File[]) => {
+    if (files.length === 0) return;
+    setLimitOverflow(null);
     setUploading(true);
     setUploadError(null);
     setUploadFeedback(`Analizando cabeceras y estructura de ${files.length} archivo(s)...`);
@@ -280,6 +291,36 @@ export function CompressorView({
       if (fileInputRef.current) fileInputRef.current.value = "";
       if (folderInputRef.current) folderInputRef.current.value = "";
     }
+  };
+
+  const handleFilesSelected = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
+    const totalBytes = files.reduce((acc, f) => acc + f.size, 0);
+
+    if (files.length > MAX_FILES_PER_UPLOAD || totalBytes > MAX_BATCH_UPLOAD_BYTES) {
+      const allowedFiles: File[] = [];
+      let allowedBytes = 0;
+      for (const f of files) {
+        if (allowedFiles.length >= MAX_FILES_PER_UPLOAD) break;
+        if (allowedBytes + f.size > MAX_BATCH_UPLOAD_BYTES) continue;
+        allowedFiles.push(f);
+        allowedBytes += f.size;
+      }
+      setLimitOverflow({
+        totalCount: files.length,
+        totalBytes,
+        allowedFiles,
+        allowedBytes,
+      });
+      setUploadError(null);
+      setUploadFeedback(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      if (folderInputRef.current) folderInputRef.current.value = "";
+      return;
+    }
+
+    await uploadValidatedBatch(files);
   };
 
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
@@ -454,8 +495,8 @@ export function CompressorView({
         </h2>
         <p className="dropzone-sub">
           {uiMode === "simple"
-            ? "Ideal para facturas, contratos, tareas, currículums y fotos · Tus archivos originales nunca se modifican"
-            : "Identificación real por Magic Bytes · Procesamiento 100% local · Originales intactos"}
+            ? "Ideal para facturas, contratos, tareas, currículums y fotos · Límite óptimo por lote: hasta 100 archivos o 1 GB en total"
+            : "Identificación real por Magic Bytes · Procesamiento 100% local · Límite óptimo por lote: 100 archivos / 1 GB"}
         </p>
         <div className="dropzone-actions">
           <Button
@@ -498,6 +539,45 @@ export function CompressorView({
           </p>
         )}
       </section>
+
+      {limitOverflow && (
+        <div
+          className="alert alert-warning"
+          role="alert"
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 12,
+          }}
+        >
+          <div style={{ display: "grid", gap: 4 }}>
+            <strong>⚠️ Límite óptimo por lote superado</strong>
+            <span>
+              Seleccionaste <strong>{limitOverflow.totalCount} archivo(s)</strong> (
+              <span className="mono">{formatBytes(limitOverflow.totalBytes)}</span>), pero el
+              máximo recomendado por carga es de <strong>100 archivos o 1 GB en total</strong> para
+              evitar saturar el equipo. Divide el envío en lotes más pequeños.
+            </span>
+          </div>
+          <div className="toolbar" style={{ gap: 8 }}>
+            {limitOverflow.allowedFiles.length > 0 && (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => void uploadValidatedBatch(limitOverflow.allowedFiles)}
+              >
+                Cargar los primeros {limitOverflow.allowedFiles.length} (
+                {formatBytes(limitOverflow.allowedBytes)})
+              </Button>
+            )}
+            <Button variant="ghost" size="sm" onClick={() => setLimitOverflow(null)}>
+              Cancelar
+            </Button>
+          </div>
+        </div>
+      )}
 
       {uploadError && (
         <div className="alert alert-error" role="alert">
