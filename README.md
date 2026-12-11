@@ -58,23 +58,16 @@ Aplicación de escritorio web local pensada para equipos de Finanzas, Recursos H
 
 ## 🖼️ Capturas de la aplicación
 
-Las capturas de pantalla de la interfaz React (`docs/screenshots/`) aún no han sido generadas porque el entorno de auditoría no contaba con depuración remota de Chrome activa. El bloque de galería queda preparado para incorporar las 5 vistas con datos ficticios de demostración en `docs/screenshots/`:
+Capturas reales de la interfaz React en ejecución local con documentos de demostración ficticios (`docs/screenshots/`):
 
-- `01-dashboard.png` — **Dashboard Ejecutivo**: KPIs reales, comparativa de volumen original vs. optimizado y actividad reciente.
-- `02-compresor.png` — **Compresor y Estimación**: zona Drag & Drop, tabla de análisis real y simulación previa (Modo 2).
-- `03-procesamiento.png` — **Procesamiento en Cola**: progreso real por documento, tiempo transcurrido y cancelación segura.
-- `04-resultados.png` — **Resultados Validados**: comparación Antes/Después, modal de hashes SHA-256 y descarga.
-- `05-auditoria-configuracion.png` — **Historial y Configuración**: filtros, exportación CSV/JSON y matriz de 60 formatos.
-
-Galería preparada (descomentar al agregar los archivos en docs/screenshots/):
 <table>
   <tr>
-    <td><img src="docs/screenshots/01-dashboard.png" alt="Dashboard Ejecutivo" /><br /><strong>Dashboard Ejecutivo:</strong> KPIs reales, anillo de reducción y actividad reciente (datos ficticios).</td>
-    <td><img src="docs/screenshots/02-compresor.png" alt="Compresor y Estimación" /><br /><strong>Compresor:</strong> carga Drag & Drop, detección real y estimación previa (datos ficticios).</td>
+    <td><img src="docs/screenshots/01-dashboard.png" alt="Centro de Control y Seguridad" /><br /><strong>Centro de Control y Seguridad:</strong> KPIs reales, anillo de reducción (82.45%), panel 2FA, seguridad activa y actividad reciente.</td>
+    <td><img src="docs/screenshots/02-compresor.png" alt="Compresor de Documentos y Estimación" /><br /><strong>Compresor y Estimación:</strong> carga Drag &amp; Drop, selector de perfiles (Calidad 100% original vs. Máximo ahorro) y detección por Magic Bytes.</td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/03-procesamiento.png" alt="Procesamiento en Cola" /><br /><strong>Procesamiento en vivo:</strong> progreso individual por archivo y botón de cancelación (datos ficticios).</td>
-    <td><img src="docs/screenshots/04-resultados.png" alt="Resultados Validados" /><br /><strong>Resultados:</strong> comparativa Antes/Después, hashes SHA-256 y descarga segura (datos ficticios).</td>
+    <td><img src="docs/screenshots/03-resultados.png" alt="Resultados Validados y Paquetes ZIP" /><br /><strong>Resultados Validados y ZIP:</strong> vista de lista empresarial con fecha de creación, ahorro real por archivo y descarga en paquete ZIP.</td>
+    <td><img src="docs/screenshots/04-auditoria.png" alt="Registro Inmutable de Auditoría" /><br /><strong>Registro Inmutable de Auditoría:</strong> historial trazable con hashes SHA-256, filtros avanzados y exportación CSV/JSON.</td>
   </tr>
 </table>
 
@@ -586,7 +579,6 @@ Cuando un archivo ya fue comprimido previamente (o es un WebP con pérdida en mo
 | Suite de 106 pruebas en backend Python + `tsc -b` en frontend React. | Incorporar tests automatizados de componentes React (`vitest` + `@testing-library/react` + `axe-core`). |
 | Límites de servidor (`COMPRESOR_*`) editables solo por variables de entorno y reinicio. | Panel de administración persistente con recarga controlada de políticas de recursos y roles RBAC. |
 | Audio y Video dependen de que `ffmpeg` esté instalado en el equipo host o imagen. | Variante de imagen Docker con `ffmpeg` preinstalado para entornos multimedia. |
-| Sin capturas de pantalla generadas en `docs/screenshots/`. | Incorporar capturas automatizadas con Playwright sobre datos de demostración ficticios. |
 
 ---
 
