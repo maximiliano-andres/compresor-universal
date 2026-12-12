@@ -113,6 +113,16 @@ export const apiClient = {
   getDocuments: (limit = 200) =>
     requestJson<RegisteredDocument[]>(`/api/documents?limit=${limit}`),
 
+  deleteDocuments: (documentIds: string[], actor: string) =>
+    requestJson<{ deleted_count: number; deleted_document_ids: string[] }>(
+      "/api/documents/delete",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ document_ids: documentIds, actor }),
+      },
+    ),
+
   uploadFiles: async (files: File[], actor: string): Promise<UploadResponse> => {
     const form = new FormData();
     for (const file of files) {

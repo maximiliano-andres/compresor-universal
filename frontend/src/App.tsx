@@ -8,6 +8,7 @@ import { Modal } from "./components/ui/Modal";
 import type {
   AuthMeResponse,
   AuthUserSession,
+  CloudProviderStatus,
   DashboardSummary,
   ProcessingResultItem,
   RegisteredDocument,
@@ -74,6 +75,7 @@ export function App() {
   const [dashboard, setDashboard] = useState<DashboardSummary | null>(null);
   const [documents, setDocuments] = useState<RegisteredDocument[]>([]);
   const [results, setResults] = useState<ProcessingResultItem[]>([]);
+  const [cloudProviders, setCloudProviders] = useState<CloudProviderStatus[]>([]);
 
   const [loadingDashboard, setLoadingDashboard] = useState(false);
   const [loadingResults, setLoadingResults] = useState(false);
@@ -296,6 +298,17 @@ export function App() {
     }
   }, []);
 
+  const effectiveActor = authInfo?.user?.email ?? preferences.actor;
+
+  const refreshCloudProviders = useCallback(async () => {
+    try {
+      const list = await apiClient.getCloudProviders(effectiveActor);
+      setCloudProviders(list);
+    } catch {
+      // mantener último estado conocido ante fallo transitorio
+    }
+  }, [effectiveActor]);
+
   const handleBatchCompleted = useCallback(async () => {
     await Promise.all([refreshDashboard(), refreshDocuments(), refreshResults()]);
   }, [refreshDashboard, refreshDocuments, refreshResults]);
@@ -308,7 +321,36 @@ export function App() {
     void refreshDashboard();
     void refreshDocuments();
     void refreshResults();
-  }, [canLoadWorkspaceData, refreshDashboard, refreshDocuments, refreshResults]);
+    void refreshCloudProviders();
+  }, [
+    canLoadWorkspaceData,
+    refreshDashboard,
+    refreshDocuments,
+    refreshResults,
+    refreshCloudProviders,
+  ]);
+
+  // Sincronización en tiempo real del indicador de nube en el Header
+  useEffect(() => {
+    if (!canLoadWorkspaceData) return;
+    const onCloudChanged = () => {
+      void refreshCloudProviders();
+    };
+    const onFocusOrVisible = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void refreshCloudProviders();
+    };
+    window.addEventListener("compresor:cloud-changed", onCloudChanged);
+    window.addEventListener("focus", onFocusOrVisible);
+    document.addEventListener("visibilitychange", onFocusOrVisible);
+    const timer = window.setInterval(onFocusOrVisible, 30_000);
+    return () => {
+      window.removeEventListener("compresor:cloud-changed", onCloudChanged);
+      window.removeEventListener("focus", onFocusOrVisible);
+      document.removeEventListener("visibilitychange", onFocusOrVisible);
+      window.clearInterval(timer);
+    };
+  }, [canLoadWorkspaceData, refreshCloudProviders]);
 
   useEffect(() => {
     if (!canLoadWorkspaceData || activeRoute !== "dashboard") return;
@@ -427,6 +469,8 @@ export function App() {
           allowLossy={preferences.allowLossy}
           mfaEnabled={Boolean(mfaStatus?.enabled)}
           mfaBackupRemaining={mfaStatus?.backup_codes_remaining ?? 0}
+          cloudProviders={cloudProviders}
+          onGoToCloud={() => handleNavigate("cloud")}
           onGoToSecurity={handleOpen2FAModal}
           onOpenHelp={() => setHelpModalOpen(true)}
           userEmail={authInfo?.user?.email ?? null}
@@ -510,7 +554,15 @@ export function App() {
               />
             )}
 
-            {activeRoute === "history" && <HistoryView />}
+            {activeRoute === "history" && (
+              <HistoryView
+                documents={documents}
+                actor={authInfo?.user?.email ?? preferences.actor}
+                onDocumentsChanged={async () => {
+                  await Promise.all([refreshDocuments(), refreshDashboard(), refreshResults()]);
+                }}
+              />
+            )}
 
             {activeRoute === "docs" && <DocsAndLogsView />}
 

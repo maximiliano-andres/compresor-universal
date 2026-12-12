@@ -74,6 +74,7 @@ export function SettingsView({
     const connectedProv = params.get("cloud_connected");
     if (connectedProv) {
       setCloudMessage(`¡Conexión autorizada correctamente con ${connectedProv}!`);
+      window.dispatchEvent(new CustomEvent("compresor:cloud-changed"));
       params.delete("cloud_connected");
       const nextUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ""}`;
       window.history.replaceState({}, "", nextUrl);
@@ -127,6 +128,7 @@ export function SettingsView({
     try {
       await apiClient.disconnectCloudProvider(providerId, preferences.actor);
       await loadCloudProviders();
+      window.dispatchEvent(new CustomEvent("compresor:cloud-changed"));
       setCloudMessage(`Proveedor ${providerId} desconectado correctamente.`);
     } catch (err) {
       setCloudMessage(err instanceof Error ? err.message : "Error desconectando proveedor.");

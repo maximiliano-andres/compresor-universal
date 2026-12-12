@@ -49,6 +49,7 @@ export interface RegisteredDocument {
   document_id: string;
   filename: string;
   original_size: number;
+  registered_at?: string;
   declared_ext: string;
   detected_format: string;
   mime_type: string;

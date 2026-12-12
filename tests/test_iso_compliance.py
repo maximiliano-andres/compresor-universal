@@ -116,3 +116,33 @@ def test_upload_batch_limits_count_and_size_enforce_friendly_alerts(tmp_path: Pa
     assert r_size.status_code == 413
     assert "Límite óptimo superado" in r_size.json()["detail"]
 
+
+def test_documents_include_registered_at_and_delete_preserves_audit(tmp_path: Path) -> None:
+    """Verifica registered_at en /api/documents y borrado explícito sin perder auditoría ISO."""
+    app = create_app(Settings(data_dir=tmp_path / "data", auth_enabled=False))
+    client = TestClient(app)
+
+    up = client.post(
+        "/api/files/upload",
+        files=[("files", ("nota.json", b'{"msg": "hola"}', "application/json"))],
+    )
+    assert up.status_code == 200
+    doc_id = up.json()["registered"][0]["document_id"]
+
+    docs_before = client.get("/api/documents").json()
+    assert len(docs_before) == 1
+    assert docs_before[0]["registered_at"]
+
+    del_resp = client.post(
+        "/api/documents/delete",
+        json={"document_ids": [doc_id], "actor": "usuario@empresa.com"},
+    )
+    assert del_resp.status_code == 200
+    assert del_resp.json()["deleted_count"] == 1
+    assert del_resp.json()["deleted_document_ids"] == [doc_id]
+
+    assert client.get("/api/documents").json() == []
+    audit = client.get("/api/audit?limit=20").json()
+    assert any(a["outcome"] == "documents_deleted" for a in audit)
+
+

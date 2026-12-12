@@ -74,6 +74,13 @@ class ClearResultsRequestBody(BaseModel):
     actor: str = "local_user"
 
 
+class DeleteDocumentsRequestBody(BaseModel):
+    """Lista de document_ids que el usuario decide eliminar explícitamente del historial."""
+
+    document_ids: list[str] = Field(min_length=1, max_length=5000)
+    actor: str = "local_user"
+
+
 class CloudBatchUploadRequestBody(BaseModel):
     """Subida masiva de resultados validados (individuales o empaquetados en ZIP) a la nube."""
 
@@ -290,6 +297,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @api.get("/api/documents")
     def list_documents(limit: int = Query(default=200, ge=1, le=2000)) -> list[dict[str, Any]]:
         return service.list_documents(limit=limit)
+
+    @api.post("/api/documents/delete")
+    def delete_documents(
+        request: Request,
+        body: DeleteDocumentsRequestBody,
+    ) -> dict[str, Any]:
+        effective = _resolve_actor(request, body.actor)
+        return service.delete_documents(body.document_ids, actor=effective)
 
     @api.post("/api/files/upload")
     async def upload_files(

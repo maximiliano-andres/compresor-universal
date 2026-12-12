@@ -130,6 +130,8 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
   const [bulkCloudUploading, setBulkCloudUploading] = useState(false);
   const [cloudUploadModal, setCloudUploadModal] = useState<CloudUploadProgressState | null>(null);
   const [cloudOutcome, setCloudOutcome] = useState<CloudUploadOutcome | null>(null);
+  const [listSearch, setListSearch] = useState("");
+  const [listFilter, setListFilter] = useState<"all" | "ready" | "delivered">("all");
 
   const markAsDownloaded = useCallback((ids: string[]) => {
     if (ids.length === 0) return;
@@ -314,6 +316,20 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
     () => results.filter((r) => isEligibleForCleanup(r.job_id)).map((r) => r.job_id),
     [results, isEligibleForCleanup],
   );
+
+  const filteredResults = useMemo(() => {
+    const q = listSearch.trim().toLowerCase();
+    return results.filter((r) => {
+      if (listFilter === "ready" && !r.downloadable) return false;
+      if (listFilter === "delivered" && !isEligibleForCleanup(r.job_id)) return false;
+      if (!q) return true;
+      return (
+        r.filename.toLowerCase().includes(q) ||
+        r.detected_format.toLowerCase().includes(q) ||
+        r.technique.toLowerCase().includes(q)
+      );
+    });
+  }, [results, listSearch, listFilter, isEligibleForCleanup]);
 
   const totalSummary = useMemo(() => {
     const orig = downloadableResults.reduce((acc, r) => acc + r.original_size, 0);
@@ -627,6 +643,45 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
           </div>
         )}
 
+        {results.length > 0 && (
+          <div className="list-filter-strip" aria-label="Filtrar resultados">
+            <div className="list-filter-pills" role="group" aria-label="Filtro rápido por estado">
+              <button
+                type="button"
+                className={`list-filter-pill ${listFilter === "all" ? "active" : ""}`}
+                onClick={() => setListFilter("all")}
+              >
+                Todos ({results.length})
+              </button>
+              <button
+                type="button"
+                className={`list-filter-pill ${listFilter === "ready" ? "active" : ""}`}
+                onClick={() => setListFilter("ready")}
+              >
+                Listos para descargar ({downloadableResults.length})
+              </button>
+              {cleanableJobIds.length > 0 && (
+                <button
+                  type="button"
+                  className={`list-filter-pill ${listFilter === "delivered" ? "active" : ""}`}
+                  onClick={() => setListFilter("delivered")}
+                >
+                  Ya entregados ({cleanableJobIds.length})
+                </button>
+              )}
+            </div>
+            <input
+              type="search"
+              className="input"
+              style={{ minWidth: 230, maxWidth: 320, minHeight: 34, fontSize: 13 }}
+              placeholder="Buscar archivo o formato..."
+              aria-label="Buscar en resultados"
+              value={listSearch}
+              onChange={(e) => setListSearch(e.target.value)}
+            />
+          </div>
+        )}
+
         <div className="table-wrap">
           <table className="pro-list-table">
             <thead>
@@ -642,24 +697,28 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
                     onChange={toggleAll}
                   />
                 </th>
-                <th>Documento optimizado</th>
+                <th>{uiMode === "simple" ? "Archivo" : "Documento optimizado"}</th>
                 <th>Fecha de creación</th>
-                <th className="text-right">Tamaño</th>
+                <th className="text-right">{uiMode === "simple" ? "Peso" : "Tamaño"}</th>
                 <th className="text-right">Ahorro real</th>
-                <th>Estado</th>
+                <th>{uiMode === "simple" ? "Verificación" : "Estado"}</th>
                 {uiMode === "technical" && <th>Método</th>}
-                <th>Acciones</th>
+                <th style={{ width: 122, textAlign: "center" }}>Descarga</th>
+                <th style={{ width: 96, textAlign: "center" }}>Detalles</th>
+                <th style={{ width: 108, textAlign: "center" }}>Limpiar</th>
               </tr>
             </thead>
             <tbody>
-              {results.length === 0 ? (
+              {filteredResults.length === 0 ? (
                 <tr>
-                  <td colSpan={uiMode === "technical" ? 8 : 7} className="empty-cell">
-                    No existen resultados procesados todavía.
+                  <td colSpan={uiMode === "technical" ? 10 : 9} className="empty-cell">
+                    {results.length === 0
+                      ? "No existen resultados procesados todavía."
+                      : "Ningún archivo coincide con la búsqueda o filtro actual."}
                   </td>
                 </tr>
               ) : (
-                results.map((item) => {
+                filteredResults.map((item) => {
                   const cloudUploads = cloudUploadsByJob[item.job_id] ?? [];
                   const isDownloaded = downloadedJobIds.has(item.job_id);
                   const isSavedInCloud = cloudUploads.length > 0 || cloudSavedJobIds.has(item.job_id);
@@ -773,7 +832,11 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
                       </td>
                       <td>
                         <Badge tone={item.validation_passed ? "success" : "error"}>
-                          {item.validation_passed ? "Validado" : "Fallido"}
+                          {item.validation_passed
+                            ? uiMode === "simple"
+                              ? "✓ Verificado"
+                              : "Validado"
+                            : "Fallido"}
                         </Badge>
                       </td>
                       {uiMode === "technical" && (
@@ -781,43 +844,52 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
                           {item.technique}
                         </td>
                       )}
-                      <td>
-                        <div className="toolbar" style={{ gap: 6, flexWrap: "wrap" }}>
-                          {item.downloadable ? (
-                            <a
-                              className="btn btn-secondary btn-sm"
-                              href={apiClient.getDownloadUrl(item.job_id)}
-                              download
-                              onClick={() => markAsDownloaded([item.job_id])}
-                            >
-                              <IconDownload />
-                              <span>Descargar</span>
-                            </a>
-                          ) : (
-                            <Badge tone={toneForStatus(item.status)}>
-                              {statusLabel(item.status)}
-                            </Badge>
-                          )}
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setSelectedDetail(item)}
+                      <td style={{ textAlign: "center", whiteSpace: "nowrap" }}>
+                        {item.downloadable ? (
+                          <a
+                            className="btn btn-primary btn-sm"
+                            href={apiClient.getDownloadUrl(item.job_id)}
+                            download
+                            onClick={() => markAsDownloaded([item.job_id])}
                           >
-                            {uiMode === "simple" ? "Detalles" : "Inspeccionar"}
-                          </Button>
-                          {canClean && (
-                            <button
-                              type="button"
-                              className="btn-clean-record"
-                              disabled={isClearing}
-                              onClick={() => setConfirmClearTarget([item.job_id])}
-                              title="Limpiar este registro ya entregado"
-                            >
-                              <TrashIcon />
-                              <span>{isClearing ? "Limpiando..." : "Limpiar registro"}</span>
-                            </button>
-                          )}
-                        </div>
+                            <IconDownload />
+                            <span>Descargar</span>
+                          </a>
+                        ) : (
+                          <Badge tone={toneForStatus(item.status)}>
+                            {statusLabel(item.status)}
+                          </Badge>
+                        )}
+                      </td>
+                      <td style={{ textAlign: "center", whiteSpace: "nowrap" }}>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setSelectedDetail(item)}
+                        >
+                          {uiMode === "simple" ? "Detalles" : "Inspeccionar"}
+                        </Button>
+                      </td>
+                      <td style={{ textAlign: "center", whiteSpace: "nowrap" }}>
+                        {canClean ? (
+                          <button
+                            type="button"
+                            className="btn-clean-record"
+                            disabled={isClearing}
+                            onClick={() => setConfirmClearTarget([item.job_id])}
+                            title="Limpiar este registro ya entregado"
+                          >
+                            <TrashIcon />
+                            <span>{isClearing ? "Limpiando..." : "Limpiar"}</span>
+                          </button>
+                        ) : (
+                          <span
+                            style={{ color: "var(--color-border-strong)", fontSize: 13 }}
+                            title="Disponible tras descargar o guardar en la nube"
+                          >
+                            —
+                          </span>
+                        )}
                       </td>
                     </tr>
                   );

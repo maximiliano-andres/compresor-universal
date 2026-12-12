@@ -17,7 +17,6 @@ import {
 import type { UiMode } from "../components/layout/Sidebar";
 import { Badge, toneForStatus } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
-import { ComparisonBar } from "../components/ui/ComparisonBar";
 import { IconCompress, IconDownload, IconRefresh } from "../components/ui/Icons";
 import { Modal } from "../components/ui/Modal";
 import { PostCompressionModal } from "../components/compressor/PostCompressionModal";
@@ -39,6 +38,30 @@ interface CompressorViewProps {
 
 const MAX_FILES_PER_UPLOAD = 100;
 const MAX_BATCH_UPLOAD_BYTES = 1024 * 1024 * 1024; // 1 GB
+const RECENT_WINDOW_MS = 24 * 60 * 60 * 1000; // 24 horas en el Compresor
+const DISMISSED_QUEUE_KEY = "compresor_dismissed_queue_v1";
+
+function loadDismissedIds(): Set<string> {
+  try {
+    const raw = window.sessionStorage.getItem(DISMISSED_QUEUE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return new Set(parsed.filter((v): v is string => typeof v === "string"));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return new Set();
+}
+
+function saveDismissedIds(ids: Set<string>): void {
+  try {
+    window.sessionStorage.setItem(DISMISSED_QUEUE_KEY, JSON.stringify(Array.from(ids).slice(-500)));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 interface UploadLimitOverflow {
   totalCount: number;
@@ -93,10 +116,38 @@ export function CompressorView({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => loadDismissedIds());
+
+  const dismissFromQueue = (ids: string[]) => {
+    if (ids.length === 0) return;
+    setDismissedIds((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) next.add(id);
+      saveDismissedIds(next);
+      return next;
+    });
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) next.delete(id);
+      return next;
+    });
+  };
+
+  // En el Compresor solo mostramos documentos cargados en las últimas 24 h (no historial viejo)
+  const recentDocuments = useMemo(() => {
+    const now = Date.now();
+    return documents.filter((d) => {
+      if (dismissedIds.has(d.document_id)) return false;
+      if (!d.registered_at) return true;
+      const ts = Date.parse(d.registered_at);
+      if (Number.isNaN(ts)) return true;
+      return now - ts <= RECENT_WINDOW_MS;
+    });
+  }, [documents, dismissedIds]);
 
   const selectableDocs = useMemo(
-    () => documents.filter((d) => d.lossless_supported),
-    [documents],
+    () => recentDocuments.filter((d) => d.lossless_supported),
+    [recentDocuments],
   );
 
   // Sincronizar preselección desde inicio rápido del Dashboard
@@ -707,69 +758,124 @@ export function CompressorView({
         </section>
       )}
 
-      {/* Comparativa previa de estimación (solo si hay seleccionados) */}
-      {selectionSummary.count > 0 && (
-        <section className="panel" aria-label="Resumen de estimación previa">
-          <div className="panel-header">
-            <div>
-              <h2 className="panel-title">
-                Análisis y Estimación Previa ({selectionSummary.count} seleccionado
-                {selectionSummary.count === 1 ? "" : "s"})
-              </h2>
-              <p className="panel-subtitle">
-                Los valores marcados como estimación proceden del análisis estructural o simulación
-                temporal y pueden variar frente al resultado definitivo.
-              </p>
+      {/* Tarjeta destacada de alto contraste: Vista previa intuitiva de ahorro */}
+      {selectionSummary.count > 0 && (() => {
+        const pct = selectionSummary.potentialPct ?? 0;
+        const hasEstimate = selectionSummary.estimatedCount > 0;
+        const finalRatioPct =
+          selectionSummary.totalOrig > 0
+            ? Math.min(100, Math.max(4, Math.round((selectionSummary.totalEstimated / selectionSummary.totalOrig) * 100)))
+            : 100;
+        const friendlyHint = !hasEstimate
+          ? "Pulsa «Probar antes» si quieres calcular el ahorro exacto en una copia temporal."
+          : pct >= 50
+            ? "¡Gran reducción! Tus archivos quedarán súper livianos sin perder calidad."
+            : pct >= 15
+              ? "Muy buen ahorro manteniendo tus documentos nítidos y originales intactos."
+              : pct > 0
+                ? "Ahorro ligero manteniendo calidad 100% original."
+                : "Estos archivos ya vienen bastante optimizados; tus originales siguen intactos.";
+
+        return (
+          <section className="estimate-spotlight" aria-label="Vista previa de ahorro estimado">
+            <div className="estimate-spotlight-head">
+              <div>
+                <div className="estimate-spotlight-kicker">
+                  <span>VISTA PREVIA DE AHORRO</span>
+                  <span className="estimate-spotlight-pill">
+                    {selectionSummary.count} archivo{selectionSummary.count === 1 ? "" : "s"} listo
+                    {selectionSummary.count === 1 ? "" : "s"}
+                  </span>
+                </div>
+                <h2 className="estimate-spotlight-title">
+                  {uiMode === "simple"
+                    ? "Así quedarán tus archivos al comprimirlos"
+                    : `Análisis y Estimación Previa (${selectionSummary.count} seleccionado${selectionSummary.count === 1 ? "" : "s"})`}
+                </h2>
+                <p className="estimate-spotlight-sub">{friendlyHint}</p>
+              </div>
+              <div className="estimate-spotlight-actions">
+                <button
+                  type="button"
+                  className="estimate-btn-secondary"
+                  disabled={simulatingBulk || Boolean(activeBatchId)}
+                  onClick={() => void handleSimulateSelected()}
+                >
+                  <IconRefresh />
+                  <span>
+                    {simulatingBulk
+                      ? "Calculando..."
+                      : uiMode === "simple"
+                        ? "Probar antes"
+                        : "Simular (Modo 2)"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="estimate-btn-primary"
+                  disabled={Boolean(activeBatchId)}
+                  onClick={() => void handleStartCompression()}
+                >
+                  <IconCompress />
+                  <span>Comprimir ahora ({selectionSummary.count})</span>
+                </button>
+              </div>
             </div>
-            <Badge tone="info">
-              {selectionSummary.estimatedCount === selectionSummary.count
-                ? "Estimación disponible"
-                : `${selectionSummary.estimatedCount}/${selectionSummary.count} con estimación`}
-            </Badge>
-          </div>
-          <div className="panel-body">
-            <div className="dashboard-split">
-              <ComparisonBar
-                originalBytes={selectionSummary.totalOrig}
-                finalBytes={selectionSummary.totalEstimated}
-                labelOriginal="Tamaño original seleccionado"
-                labelFinal="Tamaño estimado tras compresión"
-              />
-              <div
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  justifyContent: "space-between",
-                  gap: 12,
-                }}
-              >
-                <div className="kpi-grid" style={{ gridTemplateColumns: "repeat(2, 1fr)" }}>
-                  <div className="kpi-card" style={{ padding: 14 }}>
-                    <span className="kpi-head">Ahorro estimado</span>
-                    <strong className="kpi-value" style={{ fontSize: 20 }}>
-                      {selectionSummary.estimatedCount > 0
-                        ? formatBytes(selectionSummary.potentialSaved)
-                        : "Pendiente"}
-                    </strong>
+
+            <div className="estimate-spotlight-grid">
+              {/* Comparador visual Antes -> Después */}
+              <div className="estimate-compare-box">
+                <div className="estimate-before-after">
+                  <div className="estimate-size-chip before">
+                    <span className="estimate-size-label">Peso actual</span>
+                    <strong className="mono">{formatBytes(selectionSummary.totalOrig)}</strong>
                   </div>
-                  <div className="kpi-card" style={{ padding: 14 }}>
-                    <span className="kpi-head">Reducción estimada</span>
-                    <strong className="kpi-value" style={{ fontSize: 20 }}>
-                      {selectionSummary.potentialPct !== null
-                        ? `${selectionSummary.potentialPct}%`
-                        : "Sin estimar"}
+                  <div className="estimate-arrow" aria-hidden="true">
+                    →
+                  </div>
+                  <div className="estimate-size-chip after">
+                    <span className="estimate-size-label">Peso estimado</span>
+                    <strong className="mono">
+                      {hasEstimate ? formatBytes(selectionSummary.totalEstimated) : "Por calcular"}
                     </strong>
                   </div>
                 </div>
-                <p className="panel-subtitle">
-                  Ejecuta <strong>Simular (Modo 2)</strong> para obtener estimación real en copia
-                  temporal aislada antes de procesar.
-                </p>
+
+                <div className="estimate-bars">
+                  <div className="estimate-bar-row">
+                    <span>Antes</span>
+                    <div className="estimate-bar-track">
+                      <div className="estimate-bar-fill before" style={{ width: "100%" }} />
+                    </div>
+                  </div>
+                  <div className="estimate-bar-row">
+                    <span>Después</span>
+                    <div className="estimate-bar-track">
+                      <div
+                        className="estimate-bar-fill after"
+                        style={{ width: `${finalRatioPct}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Bloque heroico de ahorro destacado */}
+              <div className="estimate-savings-hero">
+                <span className="estimate-savings-label">Ahorro estimado</span>
+                <div className="estimate-savings-big mono">
+                  {hasEstimate ? `-${pct}%` : "—"}
+                </div>
+                <div className="estimate-savings-bytes mono">
+                  {hasEstimate
+                    ? `${formatBytes(selectionSummary.potentialSaved)} menos de espacio`
+                    : "Pulsa «Probar antes» para simular"}
+                </div>
               </div>
             </div>
-          </div>
-        </section>
-      )}
+          </section>
+        );
+      })()}
 
       {/* Panel de procesamiento en vivo (/api/batches) */}
       {(activeBatchId || batchProgress || batchError) && (
@@ -873,42 +979,54 @@ export function CompressorView({
         </section>
       )}
 
-      {/* Tabla principal de documentos cargados + acciones */}
-      <section className="panel">
-        <div className="panel-header">
-          <div>
-            <h2 className="panel-title">Documentos Analizados ({documents.length})</h2>
-            <p className="panel-subtitle">
-              Selecciona los archivos compatibles que deseas simular o comprimir
-            </p>
+      {/* Cola limpia de documentos cargados en las últimas 24 h (oculta si está vacía) */}
+      {recentDocuments.length > 0 && (
+        <section className="panel">
+          <div className="panel-header">
+            <div>
+              <h2 className="panel-title">
+                Cola activa — últimas 24 h ({recentDocuments.length})
+              </h2>
+              <p className="panel-subtitle">
+                Solo se muestran documentos cargados recientemente. El historial completo permanece
+                en <strong>Historial</strong> hasta que decidas eliminarlo.
+              </p>
+            </div>
+            <div className="toolbar">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => dismissFromQueue(recentDocuments.map((d) => d.document_id))}
+                title="Oculta esta cola temporal sin borrar los registros del Historial"
+              >
+                Limpiar vista
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowAdvanced((v) => !v)}
+                aria-expanded={showAdvanced}
+              >
+                {showAdvanced ? "Ocultar opciones" : "Opciones avanzadas"}
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={selectedIds.size === 0 || simulatingBulk || Boolean(activeBatchId)}
+                onClick={() => void handleSimulateSelected()}
+              >
+                <IconRefresh />
+                <span>{simulatingBulk ? "Simulando..." : "Simular (Modo 2)"}</span>
+              </Button>
+              <Button
+                variant="primary"
+                disabled={selectedIds.size === 0 || Boolean(activeBatchId)}
+                onClick={() => void handleStartCompression()}
+              >
+                <IconCompress />
+                <span>Comprimir ({selectedIds.size})</span>
+              </Button>
+            </div>
           </div>
-          <div className="toolbar">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setShowAdvanced((v) => !v)}
-              aria-expanded={showAdvanced}
-            >
-              {showAdvanced ? "Ocultar opciones avanzadas" : "Opciones avanzadas"}
-            </Button>
-            <Button
-              variant="secondary"
-              disabled={selectedIds.size === 0 || simulatingBulk || Boolean(activeBatchId)}
-              onClick={() => void handleSimulateSelected()}
-            >
-              <IconRefresh />
-              <span>{simulatingBulk ? "Simulando..." : "Simular (Modo 2)"}</span>
-            </Button>
-            <Button
-              variant="primary"
-              disabled={selectedIds.size === 0 || Boolean(activeBatchId)}
-              onClick={() => void handleStartCompression()}
-            >
-              <IconCompress />
-              <span>Comprimir ({selectedIds.size})</span>
-            </Button>
-          </div>
-        </div>
 
         {/* Panel desplegable de opciones (Ley de Hick-Hyman) */}
         {showAdvanced && (
@@ -987,15 +1105,7 @@ export function CompressorView({
               </tr>
             </thead>
             <tbody>
-              {documents.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="empty-cell">
-                    No hay documentos cargados todavía. Arrastra archivos arriba para detectar su
-                    formato real y analizar su estructura.
-                  </td>
-                </tr>
-              ) : (
-                documents.map((doc) => {
+              {recentDocuments.map((doc) => {
                   const est = doc.estimate;
                   const isSimulating = simulatingId === doc.document_id;
                   return (
@@ -1047,23 +1157,33 @@ export function CompressorView({
                           : (est?.technique ?? "none")}
                       </td>
                       <td>
-                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                           <Badge tone={toneForStatus(doc.risk_level)}>
                             {riskLabel(doc.risk_level)}
                           </Badge>
                           <Badge tone={toneForStatus(est?.confidence ?? "unknown")}>
                             {confidenceLabel(est?.confidence ?? "unknown")}
                           </Badge>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => dismissFromQueue([doc.document_id])}
+                            title="Quitar de la cola visible"
+                            aria-label={`Quitar ${doc.filename} de la cola`}
+                            style={{ padding: "2px 6px" }}
+                          >
+                            ✕
+                          </button>
                         </div>
                       </td>
                     </tr>
                   );
-                })
-              )}
+                })}
             </tbody>
           </table>
         </div>
       </section>
+      )}
 
       {/* Barra de Acción Sticky (Ley de Fitts: acción principal grande y de 1 clic) */}
       {(selectedIds.size > 0 || (batchProgress && !activeBatchId)) && (
@@ -1139,6 +1259,9 @@ export function CompressorView({
         autoCloudLink={autoCloudLink}
         onClose={() => {
           setPostModalOpen(false);
+          if (batchProgress) {
+            dismissFromQueue(batchProgress.jobs.map((j) => j.document_id));
+          }
           setSelectedIds(new Set());
         }}
         onGoToResults={onGoToResults}

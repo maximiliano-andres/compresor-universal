@@ -594,7 +594,8 @@ export function CloudBrowserSection({
                   <th>Tipo</th>
                   <th className="text-right">Tamaño</th>
                   <th>Fecha de modificación</th>
-                  <th>Acciones</th>
+                  <th style={{ width: 170, textAlign: "center" }}>Acción</th>
+                  <th style={{ width: 96, textAlign: "center" }}>En la nube</th>
                 </tr>
               </thead>
               <tbody>
@@ -645,41 +646,43 @@ export function CloudBrowserSection({
                       <td className="mono" style={{ fontSize: 12 }}>
                         {item.modified_at ? formatDateTime(item.modified_at) : "—"}
                       </td>
-                      <td>
-                        <div className="toolbar" style={{ gap: 6 }}>
-                          {item.is_folder ? (
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              onClick={() => handleOpenFolder(item)}
-                            >
-                              Abrir carpeta
-                            </Button>
-                          ) : isGoogleNative ? (
-                            <Badge tone="neutral">Google Doc</Badge>
-                          ) : (
-                            <Button
-                              variant="primary"
-                              size="sm"
-                              disabled={importingId === item.id}
-                              onClick={() => void handleImport(item)}
-                            >
-                              {importingId === item.id
-                                ? "Importando..."
-                                : "Importar y comprimir"}
-                            </Button>
-                          )}
-                          {item.web_url && (
-                            <a
-                              href={item.web_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="btn btn-ghost btn-sm"
-                            >
-                              Abrir ↗
-                            </a>
-                          )}
-                        </div>
+                      <td style={{ textAlign: "center", whiteSpace: "nowrap" }}>
+                        {item.is_folder ? (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => handleOpenFolder(item)}
+                          >
+                            Abrir carpeta
+                          </Button>
+                        ) : isGoogleNative ? (
+                          <Badge tone="neutral">Google Doc</Badge>
+                        ) : (
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            disabled={importingId === item.id}
+                            onClick={() => void handleImport(item)}
+                          >
+                            {importingId === item.id
+                              ? "Importando..."
+                              : "Importar y comprimir"}
+                          </Button>
+                        )}
+                      </td>
+                      <td style={{ textAlign: "center", whiteSpace: "nowrap" }}>
+                        {item.web_url ? (
+                          <a
+                            href={item.web_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="btn btn-ghost btn-sm"
+                          >
+                            Abrir ↗
+                          </a>
+                        ) : (
+                          <span style={{ color: "var(--color-border-strong)" }}>—</span>
+                        )}
                       </td>
                     </tr>
                   );

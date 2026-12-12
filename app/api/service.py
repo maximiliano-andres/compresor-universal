@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import aliased
 
 from app.audit.engine import AuditEngine
@@ -28,6 +28,7 @@ from app.storage.database import DatabaseManager
 from app.storage.manager import StorageManager
 from app.storage.orm import (
     AnalysisORM,
+    AuditLogORM,
     BatchORM,
     DocumentORM,
     EstimateORM,
@@ -414,6 +415,7 @@ class CompressorService:
                         "document_id": doc.id,
                         "filename": doc.filename,
                         "original_size": doc.original_size,
+                        "registered_at": doc.registered_at.isoformat(),
                         "declared_ext": doc.declared_ext,
                         "detected_format": doc.detected_format,
                         "mime_type": doc.mime_type,
@@ -442,6 +444,57 @@ class CompressorService:
                     }
                 )
             return output
+
+    def delete_documents(
+        self, document_ids: list[str], *, actor: str = "local_user"
+    ) -> dict[str, Any]:
+        """Elimina registros de documentos del historial a petición explícita del usuario.
+
+        Preserva intactos los registros inmutables de ``AuditLogORM`` (desvinculando
+        ``document_id``) y deja los archivos originales en disco sin tocar.
+        """
+        unique_ids = list(dict.fromkeys(did.strip() for did in document_ids if did.strip()))
+        if not unique_ids:
+            return {"deleted_count": 0, "deleted_document_ids": []}
+
+        deleted_ids: list[str] = []
+        with self.db.session_scope() as session:
+            # Preservar auditoría inmutable desvinculando la clave foránea antes de borrar
+            session.execute(
+                update(AuditLogORM)
+                .where(AuditLogORM.document_id.in_(unique_ids))
+                .values(document_id=None)
+            )
+            jobs = (
+                session.execute(select(JobORM).where(JobORM.document_id.in_(unique_ids)))
+                .scalars()
+                .all()
+            )
+            for job in jobs:
+                session.delete(job)
+
+            docs = (
+                session.execute(select(DocumentORM).where(DocumentORM.id.in_(unique_ids)))
+                .scalars()
+                .all()
+            )
+            for doc in docs:
+                deleted_ids.append(doc.id)
+                session.delete(doc)
+
+        if deleted_ids:
+            self.audit.log(
+                action=AuditAction.SKIP,
+                outcome="documents_deleted",
+                actor=actor,
+                technique="manual_document_delete",
+                metadata={
+                    "deleted_count": len(deleted_ids),
+                    "document_ids": deleted_ids[:50],
+                },
+            )
+
+        return {"deleted_count": len(deleted_ids), "deleted_document_ids": deleted_ids}
 
     def list_results(self, *, limit: int = 200) -> list[dict[str, Any]]:
         """Lista los resultados procesados ordenados del más reciente al más antiguo."""
@@ -777,6 +830,7 @@ class CompressorService:
             "document_id": doc_id,
             "filename": det.path.name,
             "original_size": det.file_size,
+            "registered_at": datetime.now(UTC).isoformat(),
             "declared_ext": det.declared_extension,
             "detected_format": det.detected_format,
             "mime_type": det.mime_type,
