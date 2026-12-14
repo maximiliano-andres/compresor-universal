@@ -200,11 +200,19 @@ export const apiClient = {
   getLogs: (source: "all" | "errors" = "errors", limit = 150) =>
     requestJson<DiagnosticLogsResponse>(`/api/logs?source=${source}&limit=${limit}`),
 
-  getDownloadUrl: (jobId: string) =>
-    `/api/results/${encodeURIComponent(jobId)}/download`,
+  getDownloadUrl: (jobId: string, prefix?: string) => {
+    const base = `/api/results/${encodeURIComponent(jobId)}/download`;
+    if (prefix?.trim()) {
+      return `${base}?prefix=${encodeURIComponent(prefix.trim())}`;
+    }
+    return base;
+  },
 
   getPreviewImageUrl: (jobId: string, version: "original" | "processed") =>
     `/api/results/${encodeURIComponent(jobId)}/preview?version=${version}`,
+
+  getPreviewPdfUrl: (jobId: string) =>
+    `/api/results/${encodeURIComponent(jobId)}/preview-pdf`,
 
   getStorageStats: () => requestJson<StorageStats>("/api/storage/stats"),
 
@@ -255,13 +263,19 @@ export const apiClient = {
     jobIds: string[],
     asZip: boolean,
     actor = "local_user",
+    filenamePrefix?: string,
   ) =>
     requestJson<CloudBatchUploadResponse>(
       `/api/cloud/${encodeURIComponent(providerId)}/upload-batch`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ job_ids: jobIds, as_zip: asZip, actor }),
+        body: JSON.stringify({
+          job_ids: jobIds,
+          as_zip: asZip,
+          actor,
+          filename_prefix: filenamePrefix?.trim() || undefined,
+        }),
       },
     ),
 
@@ -291,11 +305,14 @@ export const apiClient = {
   getBatchDownloadZipUrl: (batchId: string) =>
     `/api/batches/${encodeURIComponent(batchId)}/download-zip`,
 
-  downloadResultsZip: async (jobIds: string[]): Promise<Blob> => {
+  downloadResultsZip: async (jobIds: string[], filenamePrefix?: string): Promise<Blob> => {
     const response = await fetch("/api/results/download-zip", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ job_ids: jobIds }),
+      body: JSON.stringify({
+        job_ids: jobIds,
+        filename_prefix: filenamePrefix?.trim() || undefined,
+      }),
     });
     if (!response.ok) {
       let detail = `Error HTTP ${response.status}`;

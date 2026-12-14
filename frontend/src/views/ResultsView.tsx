@@ -132,6 +132,14 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
   const [cloudOutcome, setCloudOutcome] = useState<CloudUploadOutcome | null>(null);
   const [listSearch, setListSearch] = useState("");
   const [listFilter, setListFilter] = useState<"all" | "ready" | "delivered">("all");
+  const [filenamePrefix, setFilenamePrefix] = useState("");
+  const [showPdfPreview, setShowPdfPreview] = useState(false);
+
+  const monthPrefix = useMemo(() => {
+    const now = new Date();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    return `${now.getFullYear()}-${m}_`;
+  }, []);
 
   const markAsDownloaded = useCallback((ids: string[]) => {
     if (ids.length === 0) return;
@@ -249,7 +257,13 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
       totalBytes: selectedItems.reduce((acc, r) => acc + r.final_size, 0),
     });
     try {
-      const res = await apiClient.uploadBatchToCloud(providerId, ids, asZip, actor);
+      const res = await apiClient.uploadBatchToCloud(
+        providerId,
+        ids,
+        asZip,
+        actor,
+        filenamePrefix,
+      );
       const okCount = res.uploaded.length;
       if (okCount > 0) {
         const failedIds = new Set(res.errors.map((e) => e.job_id));
@@ -362,7 +376,7 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
     setDownloadingZip(true);
     setZipError(null);
     try {
-      const blob = await apiClient.downloadResultsZip(ids);
+      const blob = await apiClient.downloadResultsZip(ids, filenamePrefix);
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -670,15 +684,36 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
                 </button>
               )}
             </div>
-            <input
-              type="search"
-              className="input"
-              style={{ minWidth: 230, maxWidth: 320, minHeight: 34, fontSize: 13 }}
-              placeholder="Buscar archivo o formato..."
-              aria-label="Buscar en resultados"
-              value={listSearch}
-              onChange={(e) => setListSearch(e.target.value)}
-            />
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <input
+                type="text"
+                className="input"
+                style={{ minWidth: 180, maxWidth: 220, minHeight: 34, fontSize: 12.5 }}
+                placeholder="Prefijo opcional (ej. 2026-12_)"
+                aria-label="Prefijo opcional al descargar o subir"
+                value={filenamePrefix}
+                onChange={(e) => setFilenamePrefix(e.target.value)}
+              />
+              <button
+                type="button"
+                className={`list-filter-pill ${filenamePrefix === monthPrefix ? "active" : ""}`}
+                onClick={() =>
+                  setFilenamePrefix((prev) => (prev === monthPrefix ? "" : monthPrefix))
+                }
+                title="Agregar año y mes al nombre del archivo"
+              >
+                + {monthPrefix}
+              </button>
+              <input
+                type="search"
+                className="input"
+                style={{ minWidth: 210, maxWidth: 280, minHeight: 34, fontSize: 13 }}
+                placeholder="Buscar archivo o formato..."
+                aria-label="Buscar en resultados"
+                value={listSearch}
+                onChange={(e) => setListSearch(e.target.value)}
+              />
+            </div>
           </div>
         )}
 
@@ -848,7 +883,7 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
                         {item.downloadable ? (
                           <a
                             className="btn btn-primary btn-sm"
-                            href={apiClient.getDownloadUrl(item.job_id)}
+                            href={apiClient.getDownloadUrl(item.job_id, filenamePrefix)}
                             download
                             onClick={() => markAsDownloaded([item.job_id])}
                           >
@@ -903,13 +938,16 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
       <Modal
         open={selectedDetail !== null}
         title={selectedDetail ? `Verificación de Integridad — ${selectedDetail.filename}` : ""}
-        onClose={() => setSelectedDetail(null)}
+        onClose={() => {
+          setSelectedDetail(null);
+          setShowPdfPreview(false);
+        }}
         footer={
           selectedDetail?.downloadable ? (
             <div className="toolbar" style={{ gap: 8 }}>
               <a
                 className="btn btn-primary"
-                href={apiClient.getDownloadUrl(selectedDetail.job_id)}
+                href={apiClient.getDownloadUrl(selectedDetail.job_id, filenamePrefix)}
                 download
                 onClick={() => markAsDownloaded([selectedDetail.job_id])}
               >
@@ -945,6 +983,36 @@ export function ResultsView({ results, uiMode, actor, loading, onRefresh }: Resu
                   alt={selectedDetail.filename}
                 />
               )}
+
+            {selectedDetail.downloadable && selectedDetail.detected_format === "pdf" && (
+              <div style={{ display: "grid", gap: 8 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span style={{ fontSize: 13, fontWeight: 600, color: "var(--color-text)" }}>
+                    Vista previa del PDF optimizado
+                  </span>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setShowPdfPreview((v) => !v)}
+                  >
+                    {showPdfPreview ? "Ocultar PDF" : "Ver vista previa PDF"}
+                  </Button>
+                </div>
+                {showPdfPreview && (
+                  <iframe
+                    src={apiClient.getPreviewPdfUrl(selectedDetail.job_id)}
+                    title={`Vista previa de ${selectedDetail.filename}`}
+                    style={{
+                      width: "100%",
+                      height: 380,
+                      border: "1px solid var(--color-border)",
+                      borderRadius: "var(--radius-md)",
+                      background: "#f8fafc",
+                    }}
+                  />
+                )}
+              </div>
+            )}
 
             <ComparisonBar
               originalBytes={selectedDetail.original_size}

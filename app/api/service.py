@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -35,6 +36,27 @@ from app.storage.orm import (
     JobORM,
     ProcessingResultORM,
 )
+
+_SAFE_PREFIX_RE = re.compile(r"[^A-Za-z0-9._\- ]+")
+
+
+def sanitize_filename_prefix(prefix: str | None) -> str:
+    """Limpia un prefijo opcional de nombre de archivo evitando Path Traversal."""
+    if not prefix:
+        return ""
+    cleaned = prefix.replace("..", "").replace("/", "").replace("\\", "").strip()
+    cleaned = _SAFE_PREFIX_RE.sub("", cleaned).strip(" .")
+    return cleaned[:40]
+
+
+def apply_filename_prefix(filename: str, prefix: str | None) -> str:
+    """Antepone un prefijo seguro al nombre base del archivo (sin alterar su extensión)."""
+    safe_name = Path(filename).name
+    safe_prefix = sanitize_filename_prefix(prefix)
+    if not safe_prefix:
+        return safe_name
+    sep = "" if safe_prefix.endswith(("_", "-", " ")) else "_"
+    return f"{safe_prefix}{sep}{safe_name}"
 
 
 class CompressorService:
@@ -622,7 +644,13 @@ class CompressorService:
             ).all()
             return [job_id for job_id, out_path in rows if out_path and Path(out_path).is_file()]
 
-    def create_results_zip(self, job_ids: list[str], *, target_zip: Path) -> int:
+    def create_results_zip(
+        self,
+        job_ids: list[str],
+        *,
+        target_zip: Path,
+        filename_prefix: str | None = None,
+    ) -> int:
         """Empaqueta resultados validados en un ZIP junto con ``manifest_integridad.json``.
 
         Devuelve la cantidad de documentos incluidos. Solo incluye archivos aprobados
@@ -656,9 +684,10 @@ class CompressorService:
                     ):
                         continue
 
-                    arc_name = candidate.name
+                    arc_name = apply_filename_prefix(candidate.name, filename_prefix)
                     if arc_name in used_names:
-                        arc_name = f"{candidate.stem}_{job.id[:6]}{candidate.suffix}"
+                        arc_path = Path(arc_name)
+                        arc_name = f"{arc_path.stem}_{job.id[:6]}{arc_path.suffix}"
                     used_names.add(arc_name)
 
                     zf.write(candidate, arcname=arc_name)
@@ -732,6 +761,28 @@ class CompressorService:
             if not candidate.is_relative_to(self.storage.processed_dir) or not candidate.is_file():
                 return None
             return candidate, mime
+
+    def get_preview_pdf_path(self, job_id: str) -> Path | None:
+        """Devuelve la ruta segura de un PDF validado dentro de ``processed_dir``."""
+        with self.db.session_scope() as session:
+            row = session.execute(
+                select(ProcessingResultORM, JobORM, DocumentORM)
+                .join(JobORM, ProcessingResultORM.job_id == JobORM.id)
+                .join(DocumentORM, JobORM.document_id == DocumentORM.id)
+                .where(JobORM.id == job_id)
+            ).first()
+            if row is None:
+                return None
+            res, _job, doc = row
+            if doc.detected_format != "pdf" or not res.output_path or not res.validation_passed:
+                return None
+            candidate = Path(res.output_path).resolve()
+            if (
+                not candidate.is_relative_to(self.storage.processed_dir)
+                or not candidate.is_file()
+            ):
+                return None
+            return candidate
 
     def get_storage_stats(self, *, force_refresh: bool = False) -> dict[str, Any]:
         """Calcula el espacio ocupado y conteo de archivos usando ``os.scandir`` y caché TTL 5s."""

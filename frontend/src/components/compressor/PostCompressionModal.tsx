@@ -89,7 +89,14 @@ export function PostCompressionModal({
   const [deliveredCloud, setDeliveredCloud] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [clearedDone, setClearedDone] = useState(false);
+  const [filenamePrefix, setFilenamePrefix] = useState("");
   const [resultsByJob, setResultsByJob] = useState<Record<string, ProcessingResultItem>>({});
+
+  const monthPrefix = useMemo(() => {
+    const now = new Date();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    return `${now.getFullYear()}-${m}_`;
+  }, []);
   const dialogRef = useAccessibleDialog(open && !uploadingCloudLabel && !cloudOutcome, onClose, {
     closeOnEscape: !uploadingCloudLabel && !cloudOutcome,
   });
@@ -169,7 +176,7 @@ export function PostCompressionModal({
     setActionError(null);
     if (singleJob) {
       const link = document.createElement("a");
-      link.href = apiClient.getDownloadUrl(singleJob.job_id);
+      link.href = apiClient.getDownloadUrl(singleJob.job_id, filenamePrefix);
       link.download = singleJob.filename;
       document.body.appendChild(link);
       link.click();
@@ -182,7 +189,7 @@ export function PostCompressionModal({
 
     setDownloadingZip(true);
     try {
-      const blob = await apiClient.downloadResultsZip(downloadableIds);
+      const blob = await apiClient.downloadResultsZip(downloadableIds, filenamePrefix);
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -209,7 +216,13 @@ export function PostCompressionModal({
     setUploadingCloudLabel(cloud.display_name);
     setUploadingAsZip(asZip);
     try {
-      const res = await apiClient.uploadBatchToCloud(cloud.provider_id, downloadableIds, asZip, actor);
+      const res = await apiClient.uploadBatchToCloud(
+        cloud.provider_id,
+        downloadableIds,
+        asZip,
+        actor,
+        filenamePrefix,
+      );
       const okCount = res.uploaded.length;
       if (okCount > 0) {
         const failedSet = new Set(res.errors.map((e) => e.job_id));
@@ -413,6 +426,51 @@ export function PostCompressionModal({
           {actionError && (
             <div className="alert alert-error" role="alert">
               {actionError}
+            </div>
+          )}
+
+          {/* Renombrado opcional en lote (prefijo / fecha) */}
+          {downloadableIds.length > 0 && !clearedDone && (
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: 8,
+                padding: "10px 12px",
+                background: "#f8fafc",
+                border: "1px solid var(--color-border)",
+                borderRadius: "var(--radius-md)",
+              }}
+            >
+              <span style={{ fontSize: 12, fontWeight: 600, color: "var(--color-text-secondary)" }}>
+                Prefijo opcional:
+              </span>
+              <input
+                type="text"
+                className="input"
+                style={{ flex: "1 1 150px", minHeight: 32, fontSize: 12.5 }}
+                placeholder="Ej. Facturas_ o 2026-12_"
+                aria-label="Prefijo opcional para renombrar archivos"
+                value={filenamePrefix}
+                onChange={(e) => setFilenamePrefix(e.target.value)}
+              />
+              <button
+                type="button"
+                className={`list-filter-pill ${filenamePrefix === monthPrefix ? "active" : ""}`}
+                onClick={() =>
+                  setFilenamePrefix((prev) => (prev === monthPrefix ? "" : monthPrefix))
+                }
+              >
+                + {monthPrefix}
+              </button>
+              <button
+                type="button"
+                className={`list-filter-pill ${filenamePrefix === "Final_" ? "active" : ""}`}
+                onClick={() => setFilenamePrefix((prev) => (prev === "Final_" ? "" : "Final_"))}
+              >
+                + Final_
+              </button>
             </div>
           )}
 

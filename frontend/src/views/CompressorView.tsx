@@ -40,6 +40,11 @@ const MAX_FILES_PER_UPLOAD = 100;
 const MAX_BATCH_UPLOAD_BYTES = 1024 * 1024 * 1024; // 1 GB
 const RECENT_WINDOW_MS = 24 * 60 * 60 * 1000; // 24 horas en el Compresor
 const DISMISSED_QUEUE_KEY = "compresor_dismissed_queue_v1";
+const GOAL_STORAGE_KEY = "compresor_goal_v1";
+const EMAIL_LIMIT_BYTES = 25 * 1024 * 1024; // 25 MB Gmail / Outlook
+const PORTAL_LIMIT_BYTES = 5 * 1024 * 1024; // 5 MB portales web / trámites
+
+type CompressionGoal = "legal" | "email" | "portal" | "whatsapp";
 
 function loadDismissedIds(): Set<string> {
   try {
@@ -92,6 +97,40 @@ export function CompressorView({
 
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [confirmLossyOpen, setConfirmLossyOpen] = useState(false);
+  const [useGoal, setUseGoal] = useState<CompressionGoal>(() => {
+    try {
+      const saved = window.localStorage.getItem(GOAL_STORAGE_KEY);
+      if (saved === "legal" || saved === "email" || saved === "portal" || saved === "whatsapp") {
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+    return "legal";
+  });
+
+  const handleSelectGoal = (goal: CompressionGoal) => {
+    if (goal === "whatsapp") {
+      if (!preferences.allowLossy) {
+        setConfirmLossyOpen(true);
+      } else {
+        setUseGoal("whatsapp");
+        try {
+          window.localStorage.setItem(GOAL_STORAGE_KEY, "whatsapp");
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+    setUseGoal(goal);
+    try {
+      window.localStorage.setItem(GOAL_STORAGE_KEY, goal);
+    } catch {
+      // ignore
+    }
+    onUpdatePreferences({ ...preferences, allowLossy: false, preserveMetadata: true });
+  };
 
   const [activeBatchId, setActiveBatchId] = useState<string | null>(null);
   const [batchProgress, setBatchProgress] = useState<BatchProgress | null>(null);
@@ -638,25 +677,26 @@ export function CompressorView({
         </div>
       )}
 
-      {/* Selector visual de 2 perfiles claros (Ley de Hick-Hyman) */}
-      <section className="profile-picker" aria-label="Elegir modo de compresión">
+      {/* Selector de 4 perfiles por objetivo real del usuario */}
+      <section
+        className="profile-picker"
+        style={{ gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}
+        aria-label="¿Para qué necesitas estos archivos?"
+      >
         <button
           type="button"
-          className={`profile-card ${!preferences.allowLossy ? "selected" : ""}`}
-          onClick={() =>
-            onUpdatePreferences({ ...preferences, allowLossy: false, preserveMetadata: true })
-          }
+          className={`profile-card ${!preferences.allowLossy && useGoal === "legal" ? "selected" : ""}`}
+          onClick={() => handleSelectGoal("legal")}
         >
           <div className="profile-card-head">
-            <span>🛡️ Calidad 100% original</span>
+            <span>Trámites y contratos</span>
             <Badge tone="success">Recomendado</Badge>
           </div>
           <p className="profile-card-desc">
-            Para facturas, contratos, tareas, Excel y planos. Conserva nitidez exacta sin perder
-            información.
+            Calidad 100% original y metadatos intactos para facturas, contratos, Excel y planos.
             {uiMode === "technical" && (
               <span className="mono" style={{ display: "block", marginTop: 4 }}>
-                Lossless estricto · preserve_metadata=true
+                Lossless estricto · SHA-256
               </span>
             )}
           </p>
@@ -664,23 +704,48 @@ export function CompressorView({
 
         <button
           type="button"
-          className={`profile-card ${preferences.allowLossy ? "selected" : ""}`}
-          onClick={() => {
-            if (!preferences.allowLossy) setConfirmLossyOpen(true);
-          }}
+          className={`profile-card ${!preferences.allowLossy && useGoal === "email" ? "selected" : ""}`}
+          onClick={() => handleSelectGoal("email")}
         >
           <div className="profile-card-head">
-            <span>⚡ Máximo ahorro (fotos pesadas)</span>
+            <span>Enviar por correo</span>
+            <Badge tone="info">≤ 25 MB</Badge>
+          </div>
+          <p className="profile-card-desc">
+            Verifica automáticamente si tu lote cabe en un correo de Gmail u Outlook (máx. 25 MB).
+          </p>
+        </button>
+
+        <button
+          type="button"
+          className={`profile-card ${!preferences.allowLossy && useGoal === "portal" ? "selected" : ""}`}
+          onClick={() => handleSelectGoal("portal")}
+        >
+          <div className="profile-card-head">
+            <span>Portal web / trámites</span>
+            <Badge tone="info">≤ 5 MB</Badge>
+          </div>
+          <p className="profile-card-desc">
+            Comprueba que cada documento cumpla el límite típico de 5 MB de bancos y universidades.
+          </p>
+        </button>
+
+        <button
+          type="button"
+          className={`profile-card ${preferences.allowLossy ? "selected" : ""}`}
+          onClick={() => handleSelectGoal("whatsapp")}
+        >
+          <div className="profile-card-head">
+            <span>Fotos para compartir</span>
             <Badge tone={preferences.allowLossy ? "warning" : "neutral"}>
-              {preferences.allowLossy ? "Activo" : "Opcional"}
+              {preferences.allowLossy ? "Activo" : "Máx. ahorro"}
             </Badge>
           </div>
           <p className="profile-card-desc">
-            Reduce mucho más fotos JPG y WebP para enviar por correo o WhatsApp, con ajuste visual
-            mínimo.
+            Reduce al máximo fotos JPG/WebP para WhatsApp o redes con ajuste visual mínimo.
             {uiMode === "technical" && (
               <span className="mono" style={{ display: "block", marginTop: 4 }}>
-                allow_lossy=true · JPG q85 progresivo / WebP q82
+                allow_lossy=true · q85/q82
               </span>
             )}
           </p>
@@ -776,6 +841,25 @@ export function CompressorView({
                 ? "Ahorro ligero manteniendo calidad 100% original."
                 : "Estos archivos ya vienen bastante optimizados; tus originales siguen intactos.";
 
+        const goalBadge =
+          useGoal === "email"
+            ? selectionSummary.totalEstimated <= EMAIL_LIMIT_BYTES
+              ? { ok: true, text: "✓ Apto para correo (≤ 25 MB)" }
+              : { ok: false, text: "⚠ Supera 25 MB para 1 correo" }
+            : useGoal === "portal"
+              ? (() => {
+                  const selectedDocsList = recentDocuments.filter((d) =>
+                    selectedIds.has(d.document_id),
+                  );
+                  const overPortal = selectedDocsList.filter(
+                    (d) => (d.estimate?.estimated_size ?? d.original_size) > PORTAL_LIMIT_BYTES,
+                  ).length;
+                  return overPortal === 0
+                    ? { ok: true, text: "✓ Todos ≤ 5 MB (apto portal web)" }
+                    : { ok: false, text: `⚠ ${overPortal} archivo(s) > 5 MB` };
+                })()
+              : null;
+
         return (
           <section className="estimate-spotlight" aria-label="Vista previa de ahorro estimado">
             <div className="estimate-spotlight-head">
@@ -786,6 +870,22 @@ export function CompressorView({
                     {selectionSummary.count} archivo{selectionSummary.count === 1 ? "" : "s"} listo
                     {selectionSummary.count === 1 ? "" : "s"}
                   </span>
+                  {goalBadge && (
+                    <span
+                      className="estimate-spotlight-pill"
+                      style={{
+                        background: goalBadge.ok
+                          ? "rgba(21, 128, 61, 0.32)"
+                          : "rgba(180, 83, 9, 0.38)",
+                        borderColor: goalBadge.ok
+                          ? "rgba(134, 239, 172, 0.45)"
+                          : "rgba(253, 230, 138, 0.5)",
+                        color: goalBadge.ok ? "#bbf7d0" : "#fef3c7",
+                      }}
+                    >
+                      {goalBadge.text}
+                    </span>
+                  )}
                 </div>
                 <h2 className="estimate-spotlight-title">
                   {uiMode === "simple"
@@ -1290,6 +1390,12 @@ export function CompressorView({
               variant="danger"
               onClick={() => {
                 onUpdatePreferences({ ...preferences, allowLossy: true });
+                setUseGoal("whatsapp");
+                try {
+                  window.localStorage.setItem(GOAL_STORAGE_KEY, "whatsapp");
+                } catch {
+                  // ignore
+                }
                 setConfirmLossyOpen(false);
               }}
             >

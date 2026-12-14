@@ -24,7 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from app.api.service import CompressorService
+from app.api.service import CompressorService, apply_filename_prefix
 from app.auth.service import AuthError, detect_provider_for_email
 from app.compression.audio.adapter import AudioCompressorAdapter
 from app.core import json_fast
@@ -47,6 +47,8 @@ _CSP_HEADER = (
     "style-src 'self' 'unsafe-inline'; "
     "script-src 'self'; "
     "connect-src 'self'; "
+    "frame-src 'self'; "
+    "object-src 'self'; "
     "frame-ancestors 'none'"
 )
 
@@ -65,6 +67,7 @@ class BulkDownloadRequestBody(BaseModel):
     """Lista de job_ids validados para descargar en un único archivo ZIP."""
 
     job_ids: list[str] = Field(min_length=1, max_length=5000)
+    filename_prefix: str | None = Field(default=None, max_length=60)
 
 
 class ClearResultsRequestBody(BaseModel):
@@ -87,6 +90,7 @@ class CloudBatchUploadRequestBody(BaseModel):
     job_ids: list[str] = Field(min_length=1, max_length=5000)
     as_zip: bool = False
     actor: str = "local_user"
+    filename_prefix: str | None = Field(default=None, max_length=60)
 
 
 class EmailLoginRequestBody(BaseModel):
@@ -534,20 +538,42 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @api.post("/api/results/download-zip")
     def download_results_zip(body: BulkDownloadRequestBody) -> FileResponse:
+        zip_name = apply_filename_prefix(
+            f"resultados_optimizados_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip",
+            body.filename_prefix,
+        )
         return _build_zip_file_response(
             service,
             body.job_ids,
-            f"resultados_optimizados_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip",
+            zip_name,
+            filename_prefix=body.filename_prefix,
         )
 
     @api.get("/api/results/{job_id}/download")
-    def download_result(job_id: str) -> FileResponse:
+    def download_result(
+        job_id: str,
+        prefix: str | None = Query(default=None, max_length=60),
+    ) -> FileResponse:
         path = service.get_download_path(job_id)
         if path is None:
             raise HTTPException(
                 status_code=404, detail="Resultado no disponible o validación no aprobada."
             )
-        return FileResponse(path=str(path), filename=path.name)
+        return FileResponse(path=str(path), filename=apply_filename_prefix(path.name, prefix))
+
+    @api.get("/api/results/{job_id}/preview-pdf")
+    def preview_pdf_result(job_id: str) -> FileResponse:
+        pdf_path = service.get_preview_pdf_path(job_id)
+        if pdf_path is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Vista previa PDF disponible únicamente para documentos PDF validados.",
+            )
+        return FileResponse(
+            path=str(pdf_path),
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'inline; filename="{pdf_path.name}"'},
+        )
 
     @api.get("/api/results/{job_id}/preview")
     def preview_image_result(
@@ -993,10 +1019,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         effective = _resolve_actor(request, body.actor)
         if body.as_zip:
             service.storage.staging_dir.mkdir(parents=True, exist_ok=True)
-            zip_name = f"lote_optimizado_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
+            zip_name = apply_filename_prefix(
+                f"lote_optimizado_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip",
+                body.filename_prefix,
+            )
             tmp_zip = (service.storage.staging_dir / f"cloud_{uuid4().hex[:10]}.zip").resolve()
             try:
-                count = service.create_results_zip(body.job_ids, target_zip=tmp_zip)
+                count = service.create_results_zip(
+                    body.job_ids,
+                    target_zip=tmp_zip,
+                    filename_prefix=body.filename_prefix,
+                )
                 if count == 0:
                     raise HTTPException(
                         status_code=404,
@@ -1041,6 +1074,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     provider_id,
                     local_path=path,
                     sha256_hex=sha_hex,
+                    remote_name=apply_filename_prefix(path.name, body.filename_prefix),
                     actor=effective,
                     job_id=job_id,
                 )
@@ -1112,10 +1146,14 @@ def _build_zip_file_response(
     service: CompressorService,
     job_ids: list[str],
     download_name: str,
+    *,
+    filename_prefix: str | None = None,
 ) -> FileResponse:
     service.storage.staging_dir.mkdir(parents=True, exist_ok=True)
     tmp_zip = (service.storage.staging_dir / f"export_{uuid4().hex[:10]}.zip").resolve()
-    count = service.create_results_zip(job_ids, target_zip=tmp_zip)
+    count = service.create_results_zip(
+        job_ids, target_zip=tmp_zip, filename_prefix=filename_prefix
+    )
     if count == 0:
         tmp_zip.unlink(missing_ok=True)
         raise HTTPException(

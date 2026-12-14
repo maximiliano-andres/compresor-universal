@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
 import { apiClient } from "../api/client";
-import type { DashboardSummary, User2FAStatus } from "../types/api";
+import type { DashboardSummary, StorageStats, User2FAStatus } from "../types/api";
 import { formatBytes, formatDateTime, statusLabel } from "../utils/format";
 import { Badge, toneForStatus } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
@@ -33,6 +33,10 @@ export function DashboardView({
   const [dragActive, setDragActive] = useState(false);
   const [quickUploading, setQuickUploading] = useState(false);
   const [mfaStatus, setMfaStatus] = useState<User2FAStatus | null>(null);
+  const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
+  const [confirmCleanupOpen, setConfirmCleanupOpen] = useState(false);
+  const [cleaningSpace, setCleaningSpace] = useState(false);
+  const [cleanupFeedback, setCleanupFeedback] = useState<string | null>(null);
   const [mfaBusy, setMfaBusy] = useState(false);
   const [mfaFeedback, setMfaFeedback] = useState<string | null>(null);
   const [mfaError, setMfaError] = useState<string | null>(null);
@@ -51,7 +55,26 @@ export function DashboardView({
 
   useEffect(() => {
     void load2FAStatus();
+    void apiClient.getStorageStats().then(setStorageStats).catch(() => setStorageStats(null));
   }, [load2FAStatus]);
+
+  const handleQuickCleanup = async () => {
+    setCleaningSpace(true);
+    setConfirmCleanupOpen(false);
+    try {
+      const res = await apiClient.cleanupStorage("staging", userEmail ?? "local_user");
+      setStorageStats(res.stats);
+      setCleanupFeedback(
+        res.removed_files > 0
+          ? `Listo: se liberaron ${formatBytes(res.freed_bytes)} de archivos temporales.`
+          : "No había archivos temporales acumulados.",
+      );
+    } catch {
+      setCleanupFeedback("No se pudo limpiar el espacio temporal en este momento.");
+    } finally {
+      setCleaningSpace(false);
+    }
+  };
 
   const handleEnable2FA = async (regenerate = false) => {
     setMfaBusy(true);
@@ -385,6 +408,80 @@ export function DashboardView({
           meta="Originales preservados"
         />
       </section>
+
+      {/* Equivalencias cotidianas de ahorro + liberación rápida de temporales */}
+      {(summary?.saved_bytes ?? 0) > 0 && (() => {
+        const saved = summary?.saved_bytes ?? 0;
+        const equivPhotos = Math.max(1, Math.round(saved / (2.5 * 1024 * 1024)));
+        const equivPdfs = Math.max(1, Math.round(saved / (300 * 1024)));
+        const tempBytes = storageStats?.staging_temp.bytes ?? 0;
+        const tempFiles = storageStats?.staging_temp.files ?? 0;
+        return (
+          <section
+            className="panel"
+            style={{
+              padding: "14px 20px",
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+            }}
+            aria-label="Resumen de ahorro en lenguaje cotidiano"
+          >
+            <div style={{ display: "grid", gap: 3 }}>
+              <strong style={{ fontSize: 14, color: "var(--color-text)" }}>
+                Has recuperado {formatBytes(saved)} de espacio real en tu equipo
+              </strong>
+              <span style={{ fontSize: 13, color: "var(--color-text-secondary)" }}>
+                Equivale aproximadamente a{" "}
+                <strong>
+                  ~{equivPhotos} foto{equivPhotos === 1 ? "" : "s"} de celular
+                </strong>{" "}
+                o{" "}
+                <strong>
+                  ~{equivPdfs} documento{equivPdfs === 1 ? "" : "s"} PDF
+                </strong>{" "}
+                menos ocupando tu disco o nube.
+              </span>
+              {cleanupFeedback && (
+                <span style={{ fontSize: 12, color: "var(--color-success)", fontWeight: 600 }}>
+                  {cleanupFeedback}
+                </span>
+              )}
+            </div>
+            {tempFiles > 0 && !confirmCleanupOpen && (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={cleaningSpace}
+                onClick={() => setConfirmCleanupOpen(true)}
+              >
+                Liberar temporales ({formatBytes(tempBytes)})
+              </Button>
+            )}
+            {confirmCleanupOpen && (
+              <div className="toolbar" style={{ gap: 8 }}>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={cleaningSpace}
+                  onClick={() => void handleQuickCleanup()}
+                >
+                  Confirmar limpieza
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setConfirmCleanupOpen(false)}
+                >
+                  Cancelar
+                </Button>
+              </div>
+            )}
+          </section>
+        );
+      })()}
 
       <section className="dashboard-split">
         <div className="panel">
